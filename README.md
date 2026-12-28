@@ -64,6 +64,7 @@ While our own Supervisor is on:
   under **Settings > General**. If not, the daily job fails, and GitHub sends an email.)
 - If a device can't download our image, it keeps working with the Supervisor it has. But it
   gets no other updates until it can. So never delete an image that is listed here.
+- Does it turn out to be bad? See [Stop a bad release](#stop-a-bad-release).
 
 ## Stop a bad release
 
@@ -79,8 +80,6 @@ About five minutes later devices read the new file. A device that looked earlier
 still knows the bad version until it looks again, so it can take a day before nobody is
 offered it any more.
 
-If the first OS release is bad there is no older one: type `none`.
-
 **Devices that already have the bad version keep it.** Nothing moves them back. Help
 them with a new version that has a higher number: fix the problem, publish for example
 `2026.12.4.1`, and release that.
@@ -89,10 +88,60 @@ An open pull request that releases the same bad version on another channel is cl
 you. Don't use GitHub's **Revert** button. The check refuses it, because versions may only
 go down when the bad one is written down as withdrawn.
 
-This also works for a bad Supervisor or plugin from Home Assistant. As soon as they
-publish a newer one, the daily update proposes it again.
+What else to do depends on the part:
 
-Is our own Supervisor bad? Type a newer one of ours, or `none` for the official one.
+- **The OS.** After merging, open the bad release in `power-pilot-operating-system`, click
+  the pencil, delete the files that end in `.raucb`, and click **Update release**. Then
+  nobody can install it any more, also not on a device that still offers it.
+- **The first OS release.** There is no older one, so type `none`. New devices then get no
+  offer. But a device that read about the bad version keeps offering it, not for a day but
+  **until there is a higher version here**: for a device, no version means no news. So
+  never skip deleting the files. After that it can still be seen under the updates, but
+  installing gives an error and changes nothing. Release a repaired version soon.
+- **Core.** Nothing else. When Core doesn't start after an update, the device puts the old
+  version back by itself. A Core that starts but has another problem stays, until there is
+  a higher number. **Never delete the image of a bad Core.** That repairs nothing, and a
+  device with that version that has to download it again gets an older Core instead, which
+  may not understand its data.
+- **Our own Supervisor.** Type a newer one of ours, or `none` for the official one. Does
+  it not start on devices? Then that is not enough, see below.
+- **A Supervisor or plugin from Home Assistant.** Nothing else. As soon as they publish a
+  newer one, the daily update proposes it again.
+
+## When our own Supervisor does not start
+
+You notice it because updates, apps and backups give errors on every device that got the
+new version. Core still runs, so automations go on, but **only until the device
+restarts**. Tell your customers right away: **don't restart or unplug it yet.**
+
+1. Withdraw it, as described above, and merge.
+2. Wait ten minutes. Then open
+   [stable.json](https://raw.githubusercontent.com/PowerLabs-be/power-pilot-version/master/stable.json)
+   and [beta.json](https://raw.githubusercontent.com/PowerLabs-be/power-pilot-version/master/beta.json).
+   The bad number must be gone from both.
+3. Delete the bad version from the two packages, because devices keep downloading it as
+   long as it exists. On GitHub, go to the page of `PowerLabs-be` and open **Packages**,
+   then `amd64-power-pilot-supervisor`, then **View and manage all versions**. Click the
+   three dots next to the bad number, and **Delete version**. Do the same for
+   `aarch64-power-pilot-supervisor`. This is the only time that you delete a published
+   image. (After 5,000 downloads of a version, only the support of GitHub can delete it.)
+4. Now ask your customers to **unplug the device and plug it in again**. It finds out that
+   the bad version is gone, and takes the good one from `stable.json`. After a few minutes
+   everything works again, with all data. Nothing happens without this step: a device
+   stops trying after five times, until it restarts.
+
+A device that was on the beta channel is on stable afterwards.
+
+**It still doesn't work after step 4?** Then this Supervisor goes wrong a little later, when
+the device already thinks that it is good and doesn't download it again. Somebody has to
+connect a keyboard and a screen to the device. Press Ctrl+C for a prompt, and type:
+
+```sh
+docker rm -f hassio_supervisor
+docker rmi -f $(docker images -q --filter label=io.hass.type=supervisor | sort -u)
+rm /mnt/data/supervisor/updater.json
+reboot
+```
 
 ## The daily update
 
@@ -147,7 +196,8 @@ takes over the devices.
 - Our own Supervisor is only there when `power-pilot.json` asks for it, and never with a
   number that devices ignore.
 - The real Supervisor itself reads the files, for every type of device. It also switches
-  from the official one to one of our own and back.
+  from the official one to one of our own and back, and shows what a device does when an
+  OS version is withdrawn.
 
 If that last check fails after a Supervisor update, Home Assistant probably changed
 something that `tests/in_supervisor.py` uses. Fix the test before you merge.

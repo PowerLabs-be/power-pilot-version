@@ -135,6 +135,24 @@ def release(config, files, channel, part, version, withdraw=False):
     return changed
 
 
+def after_withdrawal(part, bad, version):
+    """Return what the owner has to do by hand after a withdrawal, or nothing."""
+    if part == "os":
+        until = "for up to a day" if version else "until there is a higher version here"
+        return (
+            f"**After merging, also do this:** open release {bad} in "
+            "`power-pilot-operating-system`, click the pencil, delete the files that end in "
+            "`.raucb`, and click **Update release**. Without those files nobody can install it. "
+            f"Devices that read about {bad} already keep offering it {until}.\n"
+        )
+    if part == "supervisor" and OWN_SUPERVISOR.fullmatch(bad):
+        return (
+            f"**Do devices not start with {bad}?** Then merging is not enough. The README says "
+            "what else to do, under **When our own Supervisor does not start**.\n"
+        )
+    return ""
+
+
 def check_supervisor_goes_up(channel, old, new):
     """Raise when devices would not take this Supervisor.
 
@@ -253,6 +271,8 @@ def main():
 
     if args.version:
         write(ROOT / CONFIG, config)
+        if args.withdraw:
+            print(after_withdrawal(args.part, config["withdrawn"][args.part][-1], version))
     for channel, new in built.items():
         write(ROOT / f"{channel}.json", new)
         print(f"### {channel}")

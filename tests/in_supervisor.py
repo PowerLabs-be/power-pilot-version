@@ -4,7 +4,7 @@ Runs inside the image of the Supervisor without a network, started by
 tests/with_supervisor.sh. For every channel, machine and board the Supervisor's
 own code fetches the file through SUPERVISOR_VERSION_URL, parses it, stores it
 and tells which images and versions it would install. Then it switches from the
-official Supervisor to one of our own and back.
+official Supervisor to one of our own and back, and withdraws a bad OS version.
 """
 
 import asyncio
@@ -27,6 +27,7 @@ from awesomeversion import AwesomeVersion  # noqa: E402
 import generate  # noqa: E402
 from supervisor.bootstrap import initialize_coresys  # noqa: E402
 from supervisor.const import SUPERVISOR_VERSION  # noqa: E402
+from supervisor.exceptions import HassOSUpdateVersionNotFoundError  # noqa: E402
 from supervisor.resolution.evaluations.home_assistant_core_version import (  # noqa: E402
     EvaluateHomeAssistantCoreVersion,
 )
@@ -139,7 +140,9 @@ async def check(channel, machine, arch, board, expected):
                     coresys.os._get_download_url(first),
                     f"{expected['ota'].split('{')[0]}{first}/haos_{board}-{first}.raucb",
                 )
-            elif not stored:
+            else:
+                old = stored.get("hassos_unrestricted")
+                same("OS version", coresys.os.latest_version_unrestricted, old)
                 assert not coresys.os.need_update, "An OS update is offered"
 
             # The stored copy has to survive a restart of the Supervisor.
@@ -215,6 +218,45 @@ async def check_switches(config):
         print(f"ok  {text}: {'installed' if got else 'ignored'}")
 
 
+async def check_withdrawn_os(config):
+    """Check what a device does that read about an OS version before it is withdrawn.
+
+    The README and generate.py tell the owner what to do because of this.
+    """
+    board, machine = next(iter(config["boards"].items()))
+    config = copy.deepcopy(config) | {"os_upgrade_stops": {}}
+    base = json.loads((REPO / "stable.json").read_text())
+    coresys = await start("stable", machine, config["machines"][machine], board, "19.0", {})
+    try:
+        for text, version, offered in (
+            ("bad OS is offered", "19.1", "19.1"),
+            ("no OS instead of the bad one", None, "19.1"),  # it keeps what it knows
+            ("the last good OS instead", "19.0", None),
+            ("a repaired OS", "19.1.1", "19.1.1"),
+        ):
+            config["channels"]["stable"]["os"] = version
+            data = generate.build("stable", config, base)
+            # Our own server has no updates, like GitHub after somebody deleted the files
+            data["ota"] = os.environ["SUPERVISOR_VERSION_URL"].replace(
+                "{channel}.json", "{version}/{os_name}_{board}-{version}.raucb"
+            )
+            (WWW / "stable.json").write_text(json.dumps(data))
+            await fetch(coresys)
+            got = str(coresys.os.latest_version) if coresys.os.need_update else None
+            assert got == offered, f"{text}: device offers {got}, expected {offered}"
+            if version is None:
+                url = coresys.os._get_download_url(coresys.os.latest_version)
+                try:
+                    await coresys.os._download_raucb(url, DATA / "update", offered)
+                except HassOSUpdateVersionNotFoundError:
+                    got += ", but without its files that can't be installed"
+                else:
+                    raise AssertionError(f"{text}: installed anyway")
+            print(f"ok  {text}: device offers {got}")
+    finally:
+        await coresys.websession.close()
+
+
 async def run():
     """Check every channel for every kind of device."""
     config = json.loads((REPO / "power-pilot.json").read_text())
@@ -230,6 +272,7 @@ async def run():
                 ) from err
             print(f"ok  {channel}  {board} ({machine})")
     await check_switches(config)
+    await check_withdrawn_os(config)
     print(f"Supervisor {SUPERVISOR_VERSION} reads all channels")
 
 

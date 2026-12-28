@@ -8,6 +8,7 @@ import copy
 import io
 import json
 from pathlib import Path
+import re
 import sys
 import unittest
 from unittest.mock import patch
@@ -364,6 +365,25 @@ class TestGenerate(Channels):
                     written[generate.CONFIG]["withdrawn"]["supervisor"], ["2027.01.0.1"]
                 )
                 self.accept(written)
+
+    def test_withdrawal_says_what_to_do_by_hand(self):
+        self.config["channels"]["stable"]["os"] = "19.1"
+        self.build()
+        withdraw = ("--channel=stable", "--withdraw")
+        for version, text in (("19.0", "for up to a day"), ("none", "until there is a higher")):
+            output, _ = self.run_main(*withdraw, "--part=os", f"--version={version}")
+            self.assertIn("open release 19.1 in `power-pilot-operating-system`", output)
+            self.assertIn(text, output)
+        output, _ = self.run_main(*withdraw, "--part=core", "--version=2026.12.2")
+        self.assertNotIn("**", output)
+        output, _ = self.run_main(*withdraw, "--part=supervisor", "--version=2026.12.5.dev1700")
+        self.assertNotIn("**", output)
+
+        self.own_supervisor()
+        output, _ = self.run_main(*withdraw, "--part=supervisor", "--version=none")
+        title = re.search(r"under \*\*(.+)\*\*", output)[1]
+        readme = Path(__file__).resolve().parent.parent / "README.md"
+        self.assertIn(f"\n## {title}\n", readme.read_text(encoding="utf-8"))
 
     def test_our_own_supervisor_instead_of_a_bad_official_one(self):
         for name in self.files:
