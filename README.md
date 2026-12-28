@@ -59,7 +59,8 @@ While our own Supervisor is on:
 - The daily update leaves it alone. The plugins still get their updates.
 - When Home Assistant has a newer Supervisor, an issue appears here that says what to do.
   **Don't ignore it:** devices miss all other improvements of the Supervisor, also for
-  security, until you go back or make a new version of ours.
+  security, until you go back or make a new version of ours. (Issues must be switched on
+  under **Settings > General**. If not, the daily job fails, and GitHub sends an email.)
 - If a device can't download our image, it keeps working with the Supervisor it has. But it
   gets no other updates until it can. So never delete an image that is listed here.
 
