@@ -69,6 +69,11 @@ def take_supervisor(base, upstream):
     return {**base, "supervisor": upstream["supervisor"], "images": images}
 
 
+def newest(*versions):
+    """Return the highest version, the way a device compares them."""
+    return str(max(map(AwesomeVersion, versions)))
+
+
 def build(channel, config, base):
     """Return the channel file: base with our own parts on top.
 
@@ -77,15 +82,11 @@ def build(channel, config, base):
     """
     ours = config["channels"][channel]
     data = {**base, "channel": channel}
+    data["supervisor"] = newest(data["supervisor"], config["supervisor_at_least"])
+    # After the minimum, because that one can be withdrawn too
     for part, version in ours["hold"].items():
-        if data[part] in config["withdrawn"].get(part, []):
-            data[part] = version
-    data["supervisor"] = str(
-        max(
-            AwesomeVersion(data["supervisor"]),
-            AwesomeVersion(config["supervisor_at_least"]),
-        )
-    )
+        bad = data[part] in config["withdrawn"].get(part, [])
+        data[part] = version if bad else newest(data[part], version)
     data["homeassistant"] = dict.fromkeys(["default", *config["machines"]], ours["core"])
     data["hassos"] = dict.fromkeys(config["boards"], ours["os"]) if ours["os"] else {}
     data["hassos-upgrade"] = config["os_upgrade_stops"]

@@ -157,7 +157,7 @@ something that `tests/in_supervisor.py` uses. Fix the test before you merge.
 | Setting | Meaning |
 |---|---|
 | `channels` | Per channel: which Home Assistant channel to follow, our Core and OS version, and our own Supervisor (`null` for the official one) |
-| `hold` | Version to use while Home Assistant offers one that we withdrew. The form fills this in |
+| `hold` | Version to use while Home Assistant offers one that we withdrew, or an older one. The form fills this in |
 | `supervisor_at_least` | Used until Home Assistant's own version is newer |
 | `withdrawn` | Bad versions. The form fills this in |
 | `machines`, `boards` | Which hardware we support, for Core and for the OS |

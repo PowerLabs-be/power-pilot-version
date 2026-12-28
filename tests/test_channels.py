@@ -168,6 +168,40 @@ class TestGenerate(Channels):
             built = generate.build("stable", self.config, {**UPSTREAM, "supervisor": upstream})
             self.assertEqual(built["supervisor"], want)
 
+    def test_daily_update_after_a_withdrawal(self):
+        """For part, what was offered, the replacement, and what Home Assistant has the next days."""
+        for part, bad, good, days in (
+            # Our minimum itself is bad, and Home Assistant's stable one is still older
+            (
+                "supervisor",
+                "2026.12.5.dev1601",
+                "2026.12.5.dev1700",
+                {"2026.12.4": "2026.12.5.dev1700", "2026.12.5": "2026.12.5"},
+            ),
+            # Home Assistant takes it back too, to an older one than our replacement
+            (
+                "dns",
+                "2027.01.0",
+                "2027.01.1",
+                {"2027.01.0": "2027.01.1", "2026.10.0": "2027.01.1", "2027.02.0": "2027.02.0"},
+            ),
+        ):
+            with self.subTest(part):
+                self.config = copy.deepcopy(CONFIG)
+                offered = {} if part == "supervisor" else {part: bad}
+                self.files = {
+                    name: generate.build(name, self.config, {**UPSTREAM, **offered})
+                    for name in generate.CHANNELS
+                }
+                self.world = World(self.config, self.files)
+                form = (f"--part={part}", "--channel=stable", f"--version={good}", "--withdraw")
+                self.accept(self.run_main(*form)[1])
+                for upstream, want in days.items():
+                    self.world.published = copy.deepcopy(self.files)
+                    _, written = self.run_main(upstream={part: upstream})
+                    self.assertEqual(written["stable.json"][part], want)
+                    self.accept(written)
+
     def test_os_is_offered_to_every_board(self):
         self.config["channels"]["beta"]["os"] = "19.0"
         built = generate.build("beta", self.config, UPSTREAM)
@@ -239,16 +273,19 @@ class TestGenerate(Channels):
         self.world = World(self.config, self.files)
 
     def run_main(self, *args, upstream="2027.01.0"):
-        """Run the generator like the form does. Return its answer and the files it wrote."""
+        """Run the generator like the form does. Return its answer and the files it wrote.
+
+        Upstream is the Supervisor of Home Assistant, or a dict with other parts too.
+        """
+        if isinstance(upstream, str):
+            upstream = {"supervisor": upstream}
         written = {}
         stored = {generate.CONFIG: self.config}
         stored |= {f"{name}.json": data for name, data in self.files.items()}
         with (
             patch.object(generate, "read", lambda path: copy.deepcopy(stored[path.name])),
             patch.object(generate, "write", lambda path, data: written.update({path.name: data})),
-            patch.object(
-                generate, "fetch_upstream", lambda name: {**UPSTREAM, "supervisor": upstream}
-            ),
+            patch.object(generate, "fetch_upstream", lambda name: {**UPSTREAM, **upstream}),
             patch.object(sys, "argv", ["generate.py", *args]),
             contextlib.redirect_stdout(io.StringIO()) as output,
         ):
