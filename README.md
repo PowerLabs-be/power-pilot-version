@@ -11,7 +11,8 @@ does what it says. **What is on the `master` branch is what our customers get.**
 
 The three channel files are made by `scripts/generate.py`. Core and the operating
 system (OS) are ours. The Supervisor and the plugins are the official ones of Home
-Assistant, and their version numbers are copied from there.
+Assistant, and their version numbers are copied from there. Only when we need a fix in
+the Supervisor, it can be one of our own for a while, see below.
 
 After a file changes:
 
@@ -35,6 +36,32 @@ isn't published yet.
 The very first time, go in this order, because the OS build reads `stable.json`:
 publish Core and the first-boot page, merge the first version of these files, build and
 publish the OS, then release the OS here.
+
+## Our own Supervisor, for a while
+
+Normally off: `supervisor` is `null` for every channel in `power-pilot.json`. When we
+need a fix that Home Assistant did not release yet:
+
+1. Make and publish our own version in `power-pilot-supervisor`. Its README says how. The
+   number is the official one plus one more, for example `2026.12.5.1`.
+2. Here, open **Actions > Release or update > Run workflow**. Choose `beta`, part
+   `supervisor`, and type that number. Merge the pull request.
+3. Check on your own device that it runs. A day later, do the same for `stable`.
+
+Devices install it by themselves, usually within a day.
+
+**Going back** works the same way: type `none` instead of a number. That only works when
+the official number is higher than ours, because devices ignore anything else. The form
+says so.
+
+While our own Supervisor is on:
+
+- The daily update leaves it alone. The plugins still get their updates.
+- When Home Assistant has a newer Supervisor, an issue appears here that says what to do.
+  **Don't ignore it:** devices miss all other improvements of the Supervisor, also for
+  security, until you go back or make a new version of ours.
+- If a device can't download our image, it keeps working with the Supervisor it has. But it
+  gets no other updates until it can. So never delete an image that is listed here.
 
 ## Stop a bad release
 
@@ -61,6 +88,8 @@ go down when the bad one is written down as withdrawn.
 
 This also works for a bad Supervisor or plugin from Home Assistant. As soon as they
 publish a newer one, the daily update proposes it again.
+
+Is our own Supervisor bad? Type a newer one of ours, or `none` for the official one.
 
 ## The daily update
 
@@ -105,12 +134,16 @@ takes over the devices.
 - Images come from `ghcr.io/powerlabs-be/` or `ghcr.io/home-assistant/`, nowhere else.
 - Every image exists, is public, is built for the right processor, and carries the same
   version on its label as in our file.
-- Our own images are signed by the workflow of `power-pilot-core`.
+- Our own images are signed by the workflow of `power-pilot-core`, or of
+  `power-pilot-supervisor` for a Supervisor of our own.
 - OS updates can be downloaded.
 - No version is lower than what devices read now, and no device type disappears.
 - The Supervisor is at least `2026.12.5.dev1601`. Older ones ignore our files: they go
   back to Home Assistant's channel and replace our Core.
-- The official Supervisor itself reads the files, for every type of device.
+- Our own Supervisor is only there when `power-pilot.json` asks for it, and never with a
+  number that devices ignore.
+- The real Supervisor itself reads the files, for every type of device. It also switches
+  from the official one to one of our own and back.
 
 If that last check fails after a Supervisor update, Home Assistant probably changed
 something that `tests/in_supervisor.py` uses. Fix the test before you merge.
@@ -119,7 +152,7 @@ something that `tests/in_supervisor.py` uses. Fix the test before you merge.
 
 | Setting | Meaning |
 |---|---|
-| `channels` | Per channel: which Home Assistant channel to follow, and our Core and OS version |
+| `channels` | Per channel: which Home Assistant channel to follow, our Core and OS version, and our own Supervisor (`null` for the official one) |
 | `hold` | Version to use while Home Assistant offers one that we withdrew. The form fills this in |
 | `supervisor_at_least` | Used until Home Assistant's own version is newer |
 | `withdrawn` | Bad versions. The form fills this in |
