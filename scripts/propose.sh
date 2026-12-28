@@ -16,6 +16,12 @@ if [[ -z "$VERSION" ]]; then
 elif [[ "$WITHDRAW" == true ]]; then
   branch="release/$CHANNEL-$PART"
   title="Withdraw a bad $PART version, offer $VERSION instead"
+  [[ "$PART-$VERSION" != supervisor-none ]] ||
+    title="Withdraw our own supervisor version, offer the official one instead"
+elif [[ "$PART" == supervisor ]]; then
+  branch="release/$CHANNEL-$PART"
+  title="Give $CHANNEL our own supervisor $VERSION"
+  [[ "$VERSION" != none ]] || title="Give $CHANNEL the official supervisor again"
 else
   branch="release/$CHANNEL-$PART"
   title="Release $PART $VERSION on $CHANNEL"

@@ -15,7 +15,7 @@ on:
         options: [core, os, supervisor, cli, dns, audio, multicast, observer]
         default: core
       version:
-        description: "Version to offer, for example 2026.12.4 (empty = only take over updates from Home Assistant, none = offer no OS)"
+        description: "Version to offer, for example 2026.12.4 (empty = only take over updates from Home Assistant, none = offer no OS, or the official Supervisor instead of our own)"
         type: string
       withdraw:
         description: "The version that is offered now is bad: stop it on every channel and offer the version above instead"
@@ -36,6 +36,7 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: write
+      issues: write
       pull-requests: write
     env:
       CHANNEL: ${{ inputs.channel }}
@@ -65,3 +66,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: scripts/propose.sh "$RUNNER_TEMP/changes.md"
+      - name: Tell when Home Assistant has a newer Supervisor than our own
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/tell_news.sh
