@@ -1,12 +1,14 @@
 """Let the real Supervisor read our channel files.
 
-Runs inside the official Supervisor image without a network, started by
+Runs inside the image of the Supervisor without a network, started by
 tests/with_supervisor.sh. For every channel, machine and board the Supervisor's
 own code fetches the file through SUPERVISOR_VERSION_URL, parses it, stores it
-and tells which images and versions it would install.
+and tells which images and versions it would install. Then it switches from the
+official Supervisor to one of our own and back.
 """
 
 import asyncio
+import copy
 from datetime import datetime
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -19,9 +21,10 @@ import sys
 import threading
 from unittest.mock import AsyncMock, MagicMock, patch
 
-sys.path.insert(0, "/usr/src/supervisor")
+sys.path[:0] = ["/usr/src/supervisor", "/repo/scripts"]
 
 from awesomeversion import AwesomeVersion  # noqa: E402
+import generate  # noqa: E402
 from supervisor.bootstrap import initialize_coresys  # noqa: E402
 from supervisor.const import SUPERVISOR_VERSION  # noqa: E402
 from supervisor.resolution.evaluations.home_assistant_core_version import (  # noqa: E402
@@ -30,8 +33,11 @@ from supervisor.resolution.evaluations.home_assistant_core_version import (  # n
 from supervisor.resolution.evaluations.os_version import EvaluateOSVersion  # noqa: E402
 
 REPO = Path("/repo")
+WWW = Path("/tmp/www")
 DATA = Path("/data")
 UPDATER = DATA / "updater.json"
+
+OFFICIAL = "ghcr.io/home-assistant/{arch}-hassio-supervisor"
 
 # What a device that comes from Home Assistant OS still has on its disk.
 MIGRATED = {
@@ -78,6 +84,13 @@ async def start(channel, machine, arch, board, os_version, stored):
     return coresys
 
 
+async def fetch(coresys):
+    """Download the version file. That may run once per 30 seconds, but not here."""
+    with patch("supervisor.jobs.decorator.Job.last_call", return_value=datetime.min):
+        task = await coresys.updater.fetch_data()
+    await task
+
+
 async def check(channel, machine, arch, board, expected):
     """Compare what the Supervisor understood with what the file says."""
 
@@ -87,10 +100,7 @@ async def check(channel, machine, arch, board, expected):
     for stored in ({}, MIGRATED):
         coresys = await start(channel, machine, arch, board, "19.0.rc1", stored)
         try:
-            # The fetch may run once per 30 seconds; this is many devices in one.
-            with patch("supervisor.jobs.decorator.Job.last_call", return_value=datetime.min):
-                task = await coresys.updater.fetch_data()
-            await task
+            await fetch(coresys)
             same("stored channel", coresys.updater.channel, channel)
 
             core_image = expected["images"]["core"].format(machine=machine)
@@ -112,7 +122,7 @@ async def check(channel, machine, arch, board, expected):
             same(
                 "Supervisor update offered",
                 coresys.supervisor.need_update,
-                SUPERVISOR_VERSION != expected["supervisor"],
+                AwesomeVersion(SUPERVISOR_VERSION) < AwesomeVersion(expected["supervisor"]),
             )
 
             for plugin in coresys.plugins.all_plugins:
@@ -140,6 +150,71 @@ async def check(channel, machine, arch, board, expected):
             await coresys.websession.close()
 
 
+async def switch(config, runs, own, official):
+    """Offer a Supervisor to a device that runs another one. Return if it is installed.
+
+    With own, the generator offers our own Supervisor, else the official one.
+    """
+    board, machine = next(iter(config["boards"].items()))
+    arch = config["machines"][machine]
+    config = copy.deepcopy(config)
+    config["channels"]["stable"] |= {"supervisor": own, "hold": {}}
+    config["supervisor_at_least"] = official
+    base = json.loads((REPO / "stable.json").read_text())
+    base["supervisor"] = official
+    base["images"]["supervisor"] = OFFICIAL
+    offered = generate.build("stable", config, base)
+    (WWW / "stable.json").write_text(json.dumps(offered))
+
+    # The OS starts the tag "latest" of the official name, whatever is behind it.
+    start_name = OFFICIAL.format(arch=arch)
+    image = offered["images"]["supervisor"].format(arch=arch)
+    images = {
+        "sha256:old": {"Id": "sha256:old", "RepoTags": [f"{start_name}:latest"]},
+        f"{image}:{offered['supervisor']}": {"Id": "sha256:new", "RepoTags": []},
+    }
+    with patch("supervisor.supervisor.SUPERVISOR_VERSION", runs):
+        coresys = await start("stable", machine, arch, board, "19.0", {})
+        supervisor = coresys.supervisor
+        docker = coresys.docker.docker
+        container = docker.containers.container.return_value
+        container.show = AsyncMock(return_value={"ImageID": "sha256:old", "Image": "sha256:old"})
+        docker.images.inspect = AsyncMock(side_effect=images.__getitem__)
+        docker.images.tag = AsyncMock()
+        coresys.core.stop = AsyncMock()
+        supervisor.update_apparmor = AsyncMock()
+        supervisor.instance.install = AsyncMock()
+        try:
+            await fetch(coresys)
+            if not supervisor.need_update:
+                return False
+            await (await supervisor.update())
+        finally:
+            await coresys.websession.close()
+
+    supervisor.instance.install.assert_awaited_once_with(offered["supervisor"], image=image)
+    docker.images.tag.assert_any_await("sha256:new", start_name, tag="latest")
+    coresys.core.stop.assert_called_once()
+    return True
+
+
+async def check_switches(config):
+    """Check that devices follow us to our own Supervisor and back to the official one."""
+    for text, runs, own, official, expected in (
+        ("official -> our own", "2027.01.0", "2027.01.0.1", "2027.01.0", True),
+        ("our own -> our next", "2027.01.0.1", "2027.01.0.2", "2027.01.0", True),
+        ("our own -> next official", "2027.01.0.2", None, "2027.01.1", True),
+        ("development -> our own", "2026.12.5.dev1601", "2026.12.5.dev160101", "2026.12.4", True),
+        ("our own -> its release", "2026.12.5.dev160101", None, "2026.12.5", True),
+        # validate.py and generate.py refuse these, because devices do this:
+        ("same number, other image", "2027.01.0.1", "2027.01.0.1", "2027.01.0", False),
+        ("our own -> same official", "2027.01.0.1", None, "2027.01.0", False),
+    ):
+        got = await switch(config, runs, own, official)
+        assert got == expected, f"{text}: installed is {got}, expected {expected}"
+        print(f"ok  {text}: {'installed' if got else 'ignored'}")
+
+
 async def run():
     """Check every channel for every kind of device."""
     config = json.loads((REPO / "power-pilot.json").read_text())
@@ -154,6 +229,7 @@ async def run():
                     f"{channel}, {board} ({machine}): {type(err).__name__}: {err}"
                 ) from err
             print(f"ok  {channel}  {board} ({machine})")
+    await check_switches(config)
     print(f"Supervisor {SUPERVISOR_VERSION} reads all channels")
 
 
@@ -165,7 +241,10 @@ def main():
         def log_message(self, *args):
             pass
 
-    server = ThreadingHTTPServer(("127.0.0.1", 0), partial(Handler, directory=REPO))
+    WWW.mkdir()
+    for file in REPO.glob("*.json"):
+        shutil.copy(file, WWW)
+    server = ThreadingHTTPServer(("127.0.0.1", 0), partial(Handler, directory=WWW))
     threading.Thread(target=server.serve_forever, daemon=True).start()
     os.environ["SUPERVISOR_VERSION_URL"] = f"http://127.0.0.1:{server.server_port}/{{channel}}.json"
     os.environ.setdefault("SUPERVISOR_SHARE", "/mnt/data/supervisor")
