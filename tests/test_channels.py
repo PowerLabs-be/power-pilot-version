@@ -641,7 +641,7 @@ class TestRegistry(Channels):
         base = "https://github.com/PowerLabs-be/power-pilot-core/.github/workflows/"
         for identity, good in (
             (f"{base}build.yml@refs/heads/power-pilot", True),
-            (f"{base}build.yml@refs/tags/2026.12.3", True),
+            (f"{base}build.yml@refs/tags/pp-2026.12.4", True),
             (f"{base}build.yml@refs/heads/dev", False),
             (f"{base}build.yml@refs/heads/power-pilot-x", False),
             (f"{base}build.yml@refs/pull/1/merge", False),
