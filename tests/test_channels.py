@@ -1,0 +1,437 @@
+"""Tests for the generator and the validator. No network needed.
+
+Run with: python3 -m unittest discover -s tests
+"""
+
+import copy
+import json
+from pathlib import Path
+import sys
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
+
+import generate  # noqa: E402
+import validate  # noqa: E402
+
+CONFIG = {
+    "channels": {
+        "stable": {"follow": "stable", "core": "2026.12.3", "os": None, "hold": {}},
+        "beta": {"follow": "beta", "core": "2026.12.3", "os": None, "hold": {}},
+        "dev": {"follow": "beta", "core": "2027.1.0b1", "os": None, "hold": {}},
+    },
+    "supervisor_at_least": "2026.12.5.dev1601",
+    "withdrawn": {"core": [], "os": [], "supervisor": []},
+    "dropped": [],
+    "os_upgrade_stops": {},
+    "machines": {"generic-x86-64": "amd64", "green": "aarch64"},
+    "boards": {"generic-x86-64": "generic-x86-64", "green": "green"},
+    "images_at_least": 16,
+}
+UPSTREAM = {
+    "channel": "stable",
+    "supervisor": "2026.12.4",
+    "homeassistant": {"default": "2026.12.3", "odroid-n2": "2026.12.3"},
+    "hassos": {"green": "18.4", "odroid-n2": "18.4"},
+    "hassos-upgrade": {"18": "18.3"},
+    "ota": "https://os-artifacts.home-assistant.io/{version}/{os_name}_{board}.raucb",
+    "cli": "2026.10.1",
+    "dns": "2026.10.0",
+    "audio": "2026.10.0",
+    "multicast": "2026.10.0",
+    "observer": "2026.08.0",
+    "images": {
+        "core": "ghcr.io/home-assistant/{machine}-homeassistant",
+        **{
+            name: f"ghcr.io/home-assistant/{{arch}}-hassio-{name}"
+            for name in ("supervisor", "cli", "audio", "dns", "observer", "multicast")
+        },
+    },
+}
+
+
+class World:
+    """GitHub and the registry, with everything in order until a test breaks it."""
+
+    def __init__(self, config, files):
+        self.published = copy.deepcopy(files)
+        self.images = {
+            (image.name, image.tag): {
+                "architecture": validate.ARCHITECTURES[image.arch],
+                "io.hass.version": image.tag,
+                "io.hass.type": image.kind,
+                "io.hass.machine": image.machine or None,
+            }
+            for image in validate.list_images(files, config)
+        }
+        self.bundles = dict.fromkeys(validate.list_bundles(files), 300_000_000)
+        self.verified = []
+
+    def fetch(self, url, headers=None, method="GET"):
+        """Answer like the real servers."""
+        if method == "HEAD":
+            size = self.bundles.get(url)
+            return (200, {"Content-Length": str(size)}, b"") if size else (404, {}, b"")
+        if "raw.githubusercontent.com" in url:
+            data = self.published.get(url.rpartition("/")[2].removesuffix(".json"))
+            return (200, {}, json.dumps(data).encode()) if data else (404, {}, b"")
+        if "/token?" in url:
+            return 200, {}, b'{"token": "x"}'
+        path = url.removeprefix("https://ghcr.io/v2/")
+        if "/manifests/" in path:
+            name, _, tag = path.partition("/manifests/")
+            details = self.images.get((f"ghcr.io/{name}", tag))
+            if not details:
+                return 404, {}, b""
+            manifest = {"config": {"digest": f"sha256:{tag}"}}
+            return 200, {"Docker-Content-Digest": f"sha256:{tag}"}, _json(manifest)
+        name, _, digest = path.partition("/blobs/")
+        details = self.images[f"ghcr.io/{name}", digest.removeprefix("sha256:")]
+        labels = {key: value for key, value in details.items() if "." in key and value}
+        body = {"architecture": details["architecture"], "config": {"Labels": labels}}
+        return 200, {}, _json(body)
+
+    def verify(self, name, digest):
+        """Take the place of cosign."""
+        self.verified.append((name, digest))
+
+
+def _json(data):
+    return json.dumps(data).encode()
+
+
+class Channels(unittest.TestCase):
+    """Common start: a complete and correct set of files."""
+
+    def setUp(self):
+        self.config = copy.deepcopy(CONFIG)
+        self.build()
+
+    def build(self):
+        self.files = {
+            name: generate.build(name, self.config, UPSTREAM) for name in self.config["channels"]
+        }
+        self.world = World(self.config, self.files)
+
+    def check(self):
+        with (
+            patch.object(validate, "fetch", self.world.fetch),
+            patch.object(validate, "verify_signature", self.world.verify),
+        ):
+            return validate.check_everything(self.config, self.files)[0]
+
+    def assertProblem(self, *texts):
+        """There is exactly one problem for each text."""
+        problems = self.check()
+        self.assertEqual(len(problems), len(texts), problems)
+        for text in texts:
+            self.assertTrue(any(text in problem for problem in problems), problems)
+
+
+class TestGenerate(Channels):
+    """generate.py"""
+
+    def test_keeps_upstream_names_and_our_own_parts(self):
+        stable = self.files["stable"]
+        self.assertEqual(set(stable), set(UPSTREAM))
+        self.assertEqual(
+            stable["homeassistant"],
+            {"default": "2026.12.3", "generic-x86-64": "2026.12.3", "green": "2026.12.3"},
+        )
+        self.assertEqual(stable["hassos"], {})
+        self.assertEqual(stable["hassos-upgrade"], {})
+        self.assertEqual(stable["images"]["core"], generate.CORE_IMAGE)
+        self.assertEqual(stable["images"]["dns"], UPSTREAM["images"]["dns"])
+        self.assertEqual(stable["cli"], "2026.10.1")
+        self.assertNotIn("os-artifacts.home-assistant.io", json.dumps(stable))
+
+    def test_supervisor_stays_on_the_pin_until_upstream_is_newer(self):
+        self.assertEqual(self.files["stable"]["supervisor"], "2026.12.5.dev1601")
+        newer = {**UPSTREAM, "supervisor": "2027.01.0"}
+        built = generate.build("stable", self.config, newer)
+        self.assertEqual(built["supervisor"], "2027.01.0")
+
+    def test_withdrawn_upstream_version_is_held_back_until_there_is_a_newer_one(self):
+        self.config["withdrawn"]["supervisor"] = ["2027.01.0"]
+        self.config["channels"]["stable"]["hold"] = {"supervisor": "2026.12.6"}
+        for upstream, want in (("2027.01.0", "2026.12.6"), ("2027.01.1", "2027.01.1")):
+            built = generate.build("stable", self.config, {**UPSTREAM, "supervisor": upstream})
+            self.assertEqual(built["supervisor"], want)
+
+    def test_os_is_offered_to_every_board(self):
+        self.config["channels"]["beta"]["os"] = "19.0"
+        built = generate.build("beta", self.config, UPSTREAM)
+        self.assertEqual(built["hassos"], {"generic-x86-64": "19.0", "green": "19.0"})
+
+    def cores(self):
+        return [ours["core"] for ours in self.config["channels"].values()]
+
+    def release(self, *args, **kwargs):
+        return generate.release(self.config, self.files, *args, **kwargs)
+
+    def test_release_changes_one_channel(self):
+        self.assertEqual(self.release("beta", "core", "2026.12.4"), ["beta"])
+        self.assertEqual(self.cores(), ["2026.12.3", "2026.12.4", "2027.1.0b1"])
+        self.assertEqual(self.config["withdrawn"]["core"], [])
+
+    def test_withdraw_replaces_the_bad_version_everywhere(self):
+        changed = self.release("stable", "core", "2026.12.2", withdraw=True)
+        self.assertEqual(changed, ["stable", "beta"])
+        self.assertEqual(self.cores(), ["2026.12.2", "2026.12.2", "2027.1.0b1"])
+        self.assertEqual(self.config["withdrawn"]["core"], ["2026.12.3"])
+
+    def test_withdraw_and_go_through_all_checks(self):
+        for part, bad, good in (
+            ("core", "2026.12.4", "2026.12.3"),
+            ("supervisor", "2027.01.0", "2026.12.6"),
+            ("dns", "2027.01.0", "2026.10.0"),
+            ("os", "19.1", "19.0"),
+            ("os", "19.1", None),
+        ):
+            with self.subTest(part=part, good=good):
+                self.config = copy.deepcopy(CONFIG)
+                base = dict(UPSTREAM)
+                if part in generate.OUR_PARTS:
+                    self.config["channels"]["stable"][part] = bad
+                else:
+                    base[part] = bad
+                live = {name: generate.build(name, self.config, base) for name in generate.CHANNELS}
+                self.files = copy.deepcopy(live)
+                for name in self.release("stable", part, good, withdraw=True):
+                    self.files[name] = generate.build(name, self.config, live[name])
+                self.world = World(self.config, self.files)
+                self.world.published = live
+                self.assertNotIn(bad, json.dumps(self.files))
+                self.assertEqual(self.check(), [])
+                # Without the withdrawal the same step is refused.
+                self.config["withdrawn"][part] = []
+                self.assertTrue(self.check())
+
+    def test_senseless_releases_are_refused(self):
+        for text, *args in (
+            ("already has core 2026.12.3", "stable", "core", "2026.12.3"),
+            ("already has os none", "stable", "os", None),
+            ("no os version to withdraw", "stable", "os", "19.0", True),
+            ("dns follows Home Assistant", "stable", "dns", "2026.12.3"),
+            ("which version to offer instead", "stable", "dns", None, True),
+        ):
+            with self.subTest(text), self.assertRaisesRegex(ValueError, text):
+                self.release(*args)
+
+    def test_differences_are_readable(self):
+        self.assertEqual(
+            generate.differences(
+                {"a": "1", "b": {"c": "1", "d": "1", "e": "2"}},
+                {"b": {"c": "3", "d": "3", "e": "2"}, "f": {}, "g": {"h": "1"}},
+            ),
+            ["- a: 1 -> none", "- b: 1 -> 3 (c, d)", "- g: none -> 1 (h)"],
+        )
+
+
+class TestFiles(Channels):
+    """validate.py, what shows in the files themselves"""
+
+    def test_everything_in_order(self):
+        self.assertEqual(self.check(), [])
+        # 2 machines x (2 Core versions + first-boot page), all signed by us
+        self.assertEqual(len(self.world.verified), 6)
+
+    def test_mistakes_in_the_file(self):
+        def core(version):
+            def change(config, file):
+                config["channels"]["stable"]["core"] = version
+                file["homeassistant"] = dict.fromkeys(file["homeassistant"], version)
+
+            return change
+
+        cases = {
+            "'observer' is missing": lambda _, file: file.pop("observer"),
+            "'homeassistant' is missing": lambda _, file: file.pop("homeassistant"),
+            "image 'dns' is missing": lambda _, file: file["images"].pop("dns"),
+            "'surprise' is new": lambda _, file: file.update(surprise=1),
+            "channel is 'beta'": lambda _, file: file.update(channel="beta"),
+            "'homeassistant' isn't what": lambda _, file: file["homeassistant"].pop("green"),
+            "'hassos' isn't what": lambda _, file: file.update(hassos={"green": "19.0"}),
+            "'hassos-upgrade' isn't what": lambda _, file: file.update(
+                {"hassos-upgrade": {"19": "19.1"}}
+            ),
+            "'ota' isn't what": lambda _, file: file.update(ota="https://example.com/{version}"),
+            "image 'core' must be": lambda _, file: file["images"].update(
+                core="ghcr.io/powerlabs-be/{machine}-other"
+            ),
+            "image 'dns' comes from a place": lambda _, file: file["images"].update(
+                dns="ghcr.io/home-assistant.evil/{arch}-hassio-dns"
+            ),
+            "image 'cli' can only contain {arch}": lambda _, file: file["images"].update(
+                cli="ghcr.io/home-assistant/{machine}-hassio-cli"
+            ),
+            "image 'audio' can only contain {arch}": lambda _, file: file["images"].update(
+                audio="ghcr.io/home-assistant/{arch}-$(reboot)"
+            ),
+            "supervisor 2026.12.4 is too old": lambda _, file: file.update(supervisor="2026.12.4"),
+            "dns version 'latest'": lambda _, file: file.update(dns="latest"),
+            "dns version '2026.10.0;id'": lambda _, file: file.update(dns="2026.10.0;id"),
+            "dns version 'None'": lambda _, file: file.update(dns=None),
+            "core version '2026.12.3-pp1'": core("2026.12.3-pp1"),
+            "core version '2026.12.3+pp1'": core("2026.12.3+pp1"),
+            "core 19.0.rc1: the Supervisor would stop": core("19.0.rc1"),
+        }
+        for text, change in cases.items():
+            with self.subTest(text):
+                self.setUp()
+                change(self.config, self.files["stable"])
+                self.assertProblem(text)
+
+    def test_floor_holds_when_the_config_is_wrong(self):
+        self.config["supervisor_at_least"] = "2026.12.4"
+        self.build()
+        self.assertProblem(*["supervisor 2026.12.4 is too old"] * 3)
+
+    def test_mistakes_in_the_config(self):
+        self.config["machines"]["green"] = "arm"
+        self.config["boards"]["yellow"] = "yellow"
+        self.config["channels"]["dev"]["hold"] = {"core": "1"}
+        problems = validate.check_config(self.config)
+        self.assertEqual(len(problems), 3, problems)
+
+    def test_withdrawn_version_is_refused(self):
+        self.config["withdrawn"] = {"core": ["2027.1.0b1"], "dns": ["2026.10.0"]}
+        self.assertProblem(
+            "stable.json: dns 2026.10.0 is withdrawn",
+            "beta.json: dns 2026.10.0 is withdrawn",
+            "dev.json: dns 2026.10.0 is withdrawn",
+            "dev.json: core 2027.1.0b1 is withdrawn",
+        )
+
+    def test_extra_plugin_of_upstream_is_checked_like_the_others(self):
+        self.files["beta"]["images"]["matter"] = "ghcr.io/home-assistant/{arch}-matter"
+        self.assertProblem("beta.json: 'matter' is missing")
+        self.files["beta"]["matter"] = "2027.01.0"
+        self.assertProblem("amd64-matter:2027.01.0 isn't", "aarch64-matter:2027.01.0 isn't")
+
+
+class TestPublished(Channels):
+    """validate.py, compared with what devices see now"""
+
+    def test_going_back_is_refused(self):
+        self.world.published["stable"]["homeassistant"]["green"] = "2026.12.3.1"
+        self.world.published["beta"]["audio"] = "2026.11.0"
+        self.assertProblem(
+            "core would go back from 2026.12.3.1 to 2026.12.3, only allowed when "
+            "2026.12.3.1 is listed under withdrawn (green)",
+            "audio would go back from 2026.11.0 to 2026.10.0",
+        )
+
+    def test_going_back_is_allowed_when_withdrawn(self):
+        self.world.published["stable"]["homeassistant"]["green"] = "2026.12.3.1"
+        self.config["withdrawn"]["core"] = ["2026.12.3.1"]
+        self.assertEqual(self.check(), [])
+
+    def test_disappearing_devices_are_refused_unless_dropped(self):
+        self.world.published["stable"]["homeassistant"]["yellow"] = "2026.12.3"
+        self.world.published["stable"]["hassos"]["yellow"] = "19.0"
+        self.assertProblem(
+            "core 2026.12.3 would disappear, those devices get no more updates (yellow)",
+            "os 19.0 would disappear, those devices get no more updates (yellow)",
+        )
+        self.config["dropped"] = ["yellow"]
+        self.assertEqual(self.check(), [])
+
+    def test_withdrawn_os_may_disappear(self):
+        self.world.published["stable"]["hassos"] = {"green": "19.0", "generic-x86-64": "19.0"}
+        self.config["withdrawn"]["os"] = ["19.0"]
+        self.assertEqual(self.check(), [])
+
+    def test_file_of_the_old_fork(self):
+        old = self.world.published["dev"]
+        old["power-pilot-core"] = {"green": "2026.5.0.dev202604232255", "tinker": "2025.11.3"}
+        del old["homeassistant"], old["hassos"]
+        old["ppos"] = {"green": "17.2.dev20260316"}
+        self.assertEqual(self.check(), [])
+
+    def test_unreachable_file_is_a_problem(self):
+        del self.world.published["beta"]
+        with self.assertRaisesRegex(validate.Problem, "answers 404"):
+            self.check()
+
+
+class TestRegistry(Channels):
+    """validate.py, images and OS updates"""
+
+    GREEN = "ghcr.io/powerlabs-be/green-power-pilot-core"
+
+    def test_wrong_images(self):
+        cases = (
+            ("isn't published (404)", None, None),
+            ("label io.hass.version=2026.12.3.1", "io.hass.version", "2026.12.3.1"),
+            ("label io.hass.type=landingpage", "io.hass.type", "landingpage"),
+            ("label io.hass.machine=yellow", "io.hass.machine", "yellow"),
+            ("is built for amd64 instead of aarch64", "architecture", "amd64"),
+        )
+        for text, key, value in cases:
+            with self.subTest(text):
+                self.setUp()
+                if key:
+                    self.world.images[self.GREEN, "2026.12.3"][key] = value
+                else:
+                    del self.world.images[self.GREEN, "2026.12.3"]
+                self.assertProblem(f"{self.GREEN}:2026.12.3 ")
+                self.assertProblem(text)
+
+    def test_missing_first_boot_page(self):
+        del self.world.images[self.GREEN, "landingpage"]
+        self.assertProblem(f"{self.GREEN}:landingpage isn't published")
+
+    def test_missing_plugin(self):
+        del self.world.images["ghcr.io/home-assistant/aarch64-hassio-observer", "2026.08.0"]
+        self.assertProblem("aarch64-hassio-observer:2026.08.0 isn't published")
+
+    def test_bad_signature(self):
+        def refuse(name, digest):
+            raise validate.Problem("has no valid signature")
+
+        self.world.verify = refuse
+        self.assertProblem(*["has no valid signature"] * 6)
+
+    def test_missing_cosign_is_a_problem(self):
+        with patch.object(validate.subprocess, "run", side_effect=FileNotFoundError):
+            with self.assertRaisesRegex(validate.Problem, "cosign isn't installed"):
+                validate.verify_signature("ghcr.io/powerlabs-be/x", "sha256:1")
+
+    def test_signer(self):
+        base = "https://github.com/PowerLabs-be/power-pilot-core/.github/workflows/"
+        for identity, good in (
+            (f"{base}build.yml@refs/heads/power-pilot", True),
+            (f"{base}build.yml@refs/tags/2026.12.3", True),
+            (f"{base}build.yml@refs/heads/dev", False),
+            (f"{base}build.yml@refs/heads/power-pilot-x", False),
+            (f"{base}build.yml@refs/pull/1/merge", False),
+            (f"{base.replace('-be/', '-bee/')}build.yml@refs/tags/1", False),
+            (f"{base.replace('-core/', '-core-x/')}build.yml@refs/tags/1", False),
+            (f"https://evil.example/{base}build.yml@refs/tags/1", False),
+        ):
+            with self.subTest(identity):
+                self.assertEqual(bool(validate.re.search(validate.SIGNER, identity)), good)
+
+    def test_too_few_images(self):
+        with patch.object(validate, "list_images", return_value=[]):
+            self.assertProblem("Only 0 images were checked, expected at least 16")
+
+    def test_os_updates(self):
+        self.config["channels"]["stable"]["os"] = "19.1"
+        self.config["os_upgrade_stops"] = {"19": "19.0"}
+        self.build()
+        self.assertEqual(self.check(), [])
+        url = (
+            "https://github.com/PowerLabs-be/power-pilot-operating-system/releases/"
+            "download/{0}/haos_green-{0}.raucb"
+        )
+        self.assertEqual(len(self.world.bundles), 4)
+        self.world.bundles[url.format("19.0")] = 1000
+        del self.world.bundles[url.format("19.1")]
+        self.assertProblem("19.1.raucb can't be downloaded (404)", "19.0.raucb is far too small")
+
+
+if __name__ == "__main__":
+    unittest.main()
