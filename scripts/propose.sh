@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+# Put the changed files in a pull request. Called by .github/workflows/update.yml
+# with a file that describes the changes; CHANNEL, PART, VERSION and WITHDRAW are
+# the values from the form, empty for the daily update.
+set -euo pipefail
+changes=$1
+
+if git diff --quiet; then
+  echo "Nothing to change"
+  exit 0
+fi
+
+if [[ -z "$VERSION" ]]; then
+  branch=update/home-assistant
+  title="Take over new versions from Home Assistant"
+elif [[ "$WITHDRAW" == true ]]; then
+  branch="release/$CHANNEL-$PART"
+  title="Withdraw a bad $PART version, offer $VERSION instead"
+else
+  branch="release/$CHANNEL-$PART"
+  title="Release $PART $VERSION on $CHANNEL"
+fi
+
+body=$(mktemp)
+cat - "$changes" > "$body" <<'EOF'
+**Merging this sends it to every device on the channel.**
+The checks already passed once. If GitHub asks for it, click "Approve workflows to run" so they run on this pull request too.
+
+EOF
+
+git config user.name "github-actions[bot]"
+git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+git switch --quiet --create "$branch"
+git commit --quiet --all --message "$title"
+gh auth setup-git
+
+# The daily update proposes the same thing only once, so closing it means "not now".
+if [[ -z "$VERSION" ]] && git fetch --quiet --depth 1 origin "$branch" 2> /dev/null &&
+  git diff --quiet FETCH_HEAD HEAD; then
+  echo "Already proposed"
+  exit 0
+fi
+
+git push --quiet --force origin "HEAD:refs/heads/$branch"
+number=$(gh pr list --head "$branch" --state open --json number --jq '.[0].number // empty')
+if [[ -n "$number" ]]; then
+  gh pr edit "$number" --title "$title" --body-file "$body"
+else
+  gh pr create --base master --head "$branch" --title "$title" --body-file "$body"
+fi
