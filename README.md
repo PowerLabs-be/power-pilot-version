@@ -209,11 +209,24 @@ something that `tests/in_supervisor.py` uses. Fix the test before you merge.
 | `channels` | Per channel: which Home Assistant channel to follow, our Core and OS version, and our own Supervisor (`null` for the official one) |
 | `hold` | Version to use while Home Assistant offers one that we withdrew, or an older one. The form fills this in |
 | `supervisor_at_least` | Used until Home Assistant's own version is newer |
-| `withdrawn` | Bad versions. The form fills this in |
+| `withdrawn` | Bad versions, see below. The form fills this in |
 | `machines`, `boards` | Which hardware we support, for Core and for the OS |
 | `dropped` | Hardware we stopped supporting. Add the name here when you remove it above. Those devices get no more updates |
 | `os_upgrade_stops` | OS versions that can't be skipped, for example `{"19": "19.4"}`: first 19.4, then 20 |
 | `images_at_least` | The check fails if it saw fewer images than this. Lower it when you remove machines |
+
+**`withdrawn`** has a list for each part, with the numbers exactly as they were published.
+`core` is about Power Pilot Core, not about the version of Home Assistant with the same
+number. A version in the list:
+
+- is never offered again on any channel, because the check refuses it;
+- may be replaced by a lower one here;
+- is never put on a device that moves from Home Assistant to Power Pilot. The migration
+  script of `power-pilot-operating-system` normally installs Power Pilot Core with the
+  number that the device has. It reads this file from `master`, and stops when that number
+  is in `core`, or when its own release is in `os`.
+
+So never take a version off the list. `core` and `os` must always be there, also empty.
 
 After editing this file, run the generator and commit everything together. It needs
 Python 3.9 or newer; the last line also needs Docker and `jq`.

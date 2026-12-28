@@ -483,6 +483,20 @@ class TestFiles(Channels):
         problems = validate.check_config(self.config)
         self.assertEqual(len(problems), 4, problems)
 
+    def test_withdrawn_is_what_the_migration_script_expects(self):
+        for withdrawn, good in (
+            ({"core": [], "os": []}, True),
+            ({"core": ["2026.12.4", "2026.12.4.1"], "os": ["19.0.rc1"], "dns": []}, True),
+            ({"core": []}, False),
+            ({"os": []}, False),
+            ({"core": "2026.12.4", "os": []}, False),
+            ({"core": ["2026.12.4 "], "os": []}, False),
+            ({"core": [], "os": [], "homeassistant": ["2026.12.4"]}, False),
+        ):
+            with self.subTest(withdrawn):
+                self.config["withdrawn"] = withdrawn
+                self.assertEqual(not validate.check_config(self.config), good)
+
     def test_supervisor_is_the_one_we_ask_for(self):
         ours, official = generate.SUPERVISOR_IMAGE, UPSTREAM["images"]["supervisor"]
         for own, image, version, text in (
@@ -498,7 +512,7 @@ class TestFiles(Channels):
                 self.assertProblem(text)
 
     def test_withdrawn_version_is_refused(self):
-        self.config["withdrawn"] = {"core": ["2027.1.0b1"], "dns": ["2026.10.0"]}
+        self.config["withdrawn"] |= {"core": ["2027.1.0b1"], "dns": ["2026.10.0"]}
         self.assertProblem(
             "stable.json: dns 2026.10.0 is withdrawn",
             "beta.json: dns 2026.10.0 is withdrawn",

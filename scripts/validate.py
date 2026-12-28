@@ -120,6 +120,14 @@ def check_config(config):
                 f"{channel}: supervisor {ours['supervisor']} isn't a version of our own, "
                 "such as 2026.12.5.1. Use null for the official one"
             )
+    # The migration script of power-pilot-operating-system reads the ones of core and os
+    for part, versions in {"core": None, "os": None, **config["withdrawn"]}.items():
+        if (
+            part not in NEEDED_IMAGES | {"os"}
+            or not isinstance(versions, list)
+            or not all(map(valid, versions))
+        ):
+            problems.append(f"withdrawn: '{part}' must be a list with versions of a part we have")
     for machine, arch in config["machines"].items():
         if arch not in ARCHITECTURES:
             problems.append(f"machine {machine}: unknown processor type '{arch}'")
