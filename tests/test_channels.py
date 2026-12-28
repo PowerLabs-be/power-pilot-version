@@ -600,5 +600,15 @@ class TestRegistry(Channels):
         self.assertProblem("19.1.raucb can't be downloaded (404)", "19.0.raucb is far too small")
 
 
+class TestRuleset(unittest.TestCase):
+    """The settings of GitHub, which are imported by hand"""
+
+    def test_old_green_checks_are_not_enough(self):
+        """Else a release that is still open can bring back what was withdrawn since."""
+        ruleset = generate.read(generate.ROOT / ".github/ruleset.json")
+        rules = {rule["type"]: rule.get("parameters") for rule in ruleset["rules"]}
+        self.assertIs(rules["required_status_checks"]["strict_required_status_checks_policy"], True)
+
+
 if __name__ == "__main__":
     unittest.main()

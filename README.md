@@ -26,7 +26,8 @@ After a file changes:
 2. Here, open **Actions > Release or update > Run workflow**. Choose `beta`, choose
    `core` or `os`, and type the version, for example `2026.12.4`.
 3. A pull request appears after a few minutes. If it shows a button **Approve
-   workflows to run**, click it. Merge when the checks are green.
+   workflows to run**, click it. Merge when the checks are green. Does GitHub say that
+   the branch is out of date? Click **Update branch** and wait for the checks again.
 4. Use it for a day on your own device that is set to beta. Then do the same for
    `stable`.
 
@@ -84,7 +85,8 @@ If the first OS release is bad there is no older one: type `none`.
 them with a new version that has a higher number: fix the problem, publish for example
 `2026.12.4.1`, and release that.
 
-Don't use GitHub's **Revert** button. The check refuses it, because versions may only
+An open pull request that releases the same bad version on another channel is closed for
+you. Don't use GitHub's **Revert** button. The check refuses it, because versions may only
 go down when the bad one is written down as withdrawn.
 
 This also works for a bad Supervisor or plugin from Home Assistant. As soon as they
@@ -118,7 +120,8 @@ Set this up once, before the first device ships:
 
 1. **Settings > Rules > Rulesets > New ruleset > Import a ruleset**, choose
    `.github/ruleset.json`. From then on `master` only changes through a pull request
-   with green checks, for you too.
+   with green checks, for you too. The checks must have run on the newest `master`, so an
+   old pull request can't bring back a version that was withdrawn since.
 2. **Settings > Actions > General > Workflow permissions**: choose *Read repository
    contents and packages permissions* and tick *Allow GitHub Actions to create and approve pull requests*.
    Without that tick the job can't open its pull requests.

@@ -40,6 +40,23 @@ git switch --quiet --create "$branch"
 git commit --quiet --all --message "$title"
 gh auth setup-git
 
+# A release of the same bad version can still be open for another channel, with
+# green checks from before. Merged after this one, it would bring that version back.
+if [[ "$WITHDRAW" == true ]]; then
+  bad=$(jq -r --arg part "$PART" '.withdrawn[$part][-1]' power-pilot.json)
+  for name in stable beta dev; do
+    other="release/$name-$PART"
+    [[ "$other" != "$branch" ]] || continue
+    git fetch --quiet --depth 1 origin "$other" 2> /dev/null || continue
+    offers=$(git show FETCH_HEAD:power-pilot.json |
+      jq -r --arg name "$name" --arg part "$PART" '.channels[$name][$part]')
+    [[ "$offers" == "$bad" ]] || continue
+    for number in $(gh pr list --head "$other" --state open --json number --jq '.[].number'); do
+      gh pr close "$number" --comment "$PART $bad is bad, it is being withdrawn. Release another version here."
+    done
+  done
+fi
+
 # The daily update proposes the same thing only once, so closing it means "not now".
 if [[ -z "$VERSION" ]] && git fetch --quiet --depth 1 origin "$branch" 2> /dev/null &&
   git diff --quiet FETCH_HEAD HEAD; then
