@@ -18,7 +18,16 @@ import urllib.request
 
 from awesomeversion import AwesomeVersion, AwesomeVersionStrategy
 
-from generate import CHANNELS, CONFIG, CORE_IMAGE, OTA_URL, ROOT, read
+from generate import (
+    CHANNELS,
+    CONFIG,
+    CORE_IMAGE,
+    OTA_URL,
+    OWN_SUPERVISOR,
+    ROOT,
+    SUPERVISOR_IMAGE,
+    read,
+)
 
 OURS = "ghcr.io/powerlabs-be/"
 ALLOWED = (OURS, "ghcr.io/home-assistant/")
@@ -34,8 +43,9 @@ VERSION = re.compile(r"[0-9]+(\.[0-9]+){1,3}(\.?(dev|rc|b)[0-9]+)?")
 PUBLISHED_URL = (
     "https://raw.githubusercontent.com/PowerLabs-be/power-pilot-version/master/{channel}.json"
 )
+# An image is signed by the workflow of the repository with the same name.
 SIGNER = (
-    r"^https://github\.com/PowerLabs-be/power-pilot-core/\.github/workflows/[^/@]+"
+    r"^https://github\.com/PowerLabs-be/{repository}/\.github/workflows/[^/@]+"
     r"@refs/(heads/power-pilot|tags/[^@]+)$"
 )
 SIGNER_ISSUER = "https://token.actions.githubusercontent.com"
@@ -105,6 +115,11 @@ def check_config(config):
     for channel, ours in config["channels"].items():
         for name in set(ours["hold"]) - (NEEDED_IMAGES - {"core"}):
             problems.append(f"{channel}: hold can't contain '{name}'")
+        if ours["supervisor"] and not OWN_SUPERVISOR.fullmatch(ours["supervisor"]):
+            problems.append(
+                f"{channel}: supervisor {ours['supervisor']} isn't a version of our own, "
+                "such as 2026.12.5.1. Use null for the official one"
+            )
     for machine, arch in config["machines"].items():
         if arch not in ARCHITECTURES:
             problems.append(f"machine {machine}: unknown processor type '{arch}'")
@@ -144,6 +159,12 @@ def check_file(channel, data, config):
             problems.append(f"'{key}' isn't what {CONFIG} says, run scripts/generate.py")
     if images["core"] != CORE_IMAGE:
         problems.append(f"image 'core' must be {CORE_IMAGE}")
+    # The official Supervisor, or exactly the one of our own that we ask for.
+    if ours["supervisor"]:
+        if (images["supervisor"], data["supervisor"]) != (SUPERVISOR_IMAGE, ours["supervisor"]):
+            problems.append(f"'supervisor' isn't what {CONFIG} says, run scripts/generate.py")
+    elif str(images["supervisor"]).startswith(OURS):
+        problems.append(f"image 'supervisor' is ours, but {CONFIG} asks for the official one")
 
     for name, image in images.items():
         field = "machine" if name == "core" else "arch"
@@ -206,6 +227,10 @@ def check_not_lower(channel, data, published, config):
         else:
             continue
         problems.setdefault(text, []).append(name)
+    # Core and the plugins do look at the image name, the Supervisor doesn't for itself.
+    version, image = data["supervisor"], data["images"]["supervisor"]
+    if version == published["supervisor"] and image != published["images"]["supervisor"]:
+        problems[f"supervisor {version} has another image, devices ignore that"] = [""]
     return [
         f"{channel}.json: {text}" + (f" ({', '.join(names)})" if any(names) else "")
         for text, names in problems.items()
@@ -272,12 +297,17 @@ def inspect(image):
     return digest, details["architecture"], details["config"].get("Labels") or {}
 
 
+def signer(name):
+    """Return who must have signed an image of ours."""
+    return SIGNER.format(repository="power-pilot-" + name.rpartition("-power-pilot-")[2])
+
+
 def verify_signature(name, digest):
-    """Check that our own Core workflow built exactly this image."""
+    """Check that our own workflow built exactly this image."""
     command = [
         "cosign",
         "verify",
-        f"--certificate-identity-regexp={SIGNER}",
+        f"--certificate-identity-regexp={signer(name)}",
         f"--certificate-oidc-issuer={SIGNER_ISSUER}",
         f"{name}@{digest}",
     ]
@@ -289,7 +319,7 @@ def verify_signature(name, digest):
         raise Problem("can't be verified, cosign takes too long") from None
     if result.returncode:
         lines = result.stderr.strip().splitlines() or ["no reason given"]
-        raise Problem(f"has no valid signature from our Core workflow: {lines[-1]}")
+        raise Problem(f"has no valid signature from our own workflow: {lines[-1]}")
 
 
 def check_image(image):
@@ -302,6 +332,8 @@ def check_image(image):
             ("io.hass.version", image.tag),
             ("io.hass.type", image.kind),
             ("io.hass.machine", image.machine),
+            # The Supervisor chooses the plugins for its own processor type
+            ("io.hass.arch", image.arch if image.kind == "supervisor" else ""),
         ):
             if want and labels.get(label) != want:
                 raise Problem(f"has label {label}={labels.get(label)}, expected {want}")

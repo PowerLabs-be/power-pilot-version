@@ -3,7 +3,9 @@
 Run with: python3 -m unittest discover -s tests
 """
 
+import contextlib
 import copy
+import io
 import json
 from pathlib import Path
 import sys
@@ -17,9 +19,15 @@ import validate  # noqa: E402
 
 CONFIG = {
     "channels": {
-        "stable": {"follow": "stable", "core": "2026.12.3", "os": None, "hold": {}},
-        "beta": {"follow": "beta", "core": "2026.12.3", "os": None, "hold": {}},
-        "dev": {"follow": "beta", "core": "2027.1.0b1", "os": None, "hold": {}},
+        "stable": {
+            "follow": "stable",
+            "core": "2026.12.3",
+            "os": None,
+            "supervisor": None,
+            "hold": {},
+        },
+        "beta": {"follow": "beta", "core": "2026.12.3", "os": None, "supervisor": None, "hold": {}},
+        "dev": {"follow": "beta", "core": "2027.1.0b1", "os": None, "supervisor": None, "hold": {}},
     },
     "supervisor_at_least": "2026.12.5.dev1601",
     "withdrawn": {"core": [], "os": [], "supervisor": []},
@@ -62,6 +70,7 @@ class World:
                 "io.hass.version": image.tag,
                 "io.hass.type": image.kind,
                 "io.hass.machine": image.machine or None,
+                "io.hass.arch": image.arch,
             }
             for image in validate.list_images(files, config)
         }
@@ -215,9 +224,130 @@ class TestGenerate(Channels):
             ("no os version to withdraw", "stable", "os", "19.0", True),
             ("dns follows Home Assistant", "stable", "dns", "2026.12.3"),
             ("which version to offer instead", "stable", "dns", None, True),
+            ("supervisor follows Home Assistant", "stable", "supervisor", "2027.01.0"),
+            ("supervisor follows Home Assistant", "stable", "supervisor", None),
         ):
             with self.subTest(text), self.assertRaisesRegex(ValueError, text):
                 self.release(*args)
+
+    def own_supervisor(self, own="2027.01.0.1", official="2027.01.0"):
+        """Give stable our own Supervisor, and make that what devices have now."""
+        self.config["channels"]["stable"]["supervisor"] = own
+        self.files["stable"] = generate.build(
+            "stable", self.config, {**UPSTREAM, "supervisor": official}
+        )
+        self.world = World(self.config, self.files)
+
+    def run_main(self, *args, upstream="2027.01.0"):
+        """Run the generator like the form does. Return its answer and the files it wrote."""
+        written = {}
+        stored = {generate.CONFIG: self.config}
+        stored |= {f"{name}.json": data for name, data in self.files.items()}
+        with (
+            patch.object(generate, "read", lambda path: copy.deepcopy(stored[path.name])),
+            patch.object(generate, "write", lambda path, data: written.update({path.name: data})),
+            patch.object(
+                generate, "fetch_upstream", lambda name: {**UPSTREAM, "supervisor": upstream}
+            ),
+            patch.object(sys, "argv", ["generate.py", *args]),
+            contextlib.redirect_stdout(io.StringIO()) as output,
+        ):
+            answer = generate.main()
+        return answer or output.getvalue(), written
+
+    def accept(self, written):
+        """Take over what the generator wrote, and run all checks on it."""
+        self.config = written.get(generate.CONFIG, self.config)
+        for name in self.files:
+            self.files[name] = written.get(f"{name}.json", self.files[name])
+        published = self.world.published
+        self.world = World(self.config, self.files)
+        self.world.published = published
+        self.assertEqual(self.check(), [])
+
+    FORM = ("--channel=stable", "--part=supervisor")
+
+    def test_own_supervisor_and_back(self):
+        _, written = self.run_main(*self.FORM, "--version=2026.12.5.1")
+        self.assertEqual(set(written), {generate.CONFIG, "stable.json"})
+        stable = written["stable.json"]
+        self.assertEqual(stable["supervisor"], "2026.12.5.1")
+        self.assertEqual(stable["images"]["supervisor"], generate.SUPERVISOR_IMAGE)
+        self.accept(written)
+        self.assertEqual(len(self.world.verified), 8)  # 6 of Core, 2 of the Supervisor
+
+        self.world.published = copy.deepcopy(self.files)
+        _, written = self.run_main(*self.FORM, "--version=none")
+        stable = written["stable.json"]
+        self.assertEqual(stable["supervisor"], "2027.01.0")
+        self.assertEqual(stable["images"], self.files["beta"]["images"])
+        self.accept(written)
+
+    def test_daily_update_keeps_our_own_supervisor(self):
+        self.own_supervisor()
+        output, written = self.run_main(upstream="2027.01.1")
+        self.assertNotIn(generate.CONFIG, written)
+        self.assertEqual(written["stable.json"], self.files["stable"])
+        self.assertEqual(written["beta.json"]["supervisor"], "2027.01.1")
+        self.assertIn("our own 2027.01.0.1, Home Assistant offers 2027.01.1", output)
+        self.accept(written)
+
+    def test_news_about_our_own_supervisor(self):
+        self.assertEqual(self.run_main("--news")[0], "")
+        self.own_supervisor()
+        self.assertEqual(self.run_main("--news", upstream="2027.01.0")[0], "")
+        news, written = self.run_main("--news", upstream="2027.01.1")
+        self.assertEqual(written, {})
+        self.assertTrue(news.startswith("Home Assistant has Supervisor 2027.01.1, "), news)
+        self.assertIn("- stable: ours 2027.01.0.1, official 2027.01.1\n", news)
+
+    def test_supervisor_that_devices_ignore_is_refused(self):
+        for have, version, upstream in (
+            ("2027.01.0.2", "2027.01.0.1", "2027.01.0"),  # lower
+            ("2027.01.0.1", "none", "2027.01.0"),  # the official one it is based on
+            ("2026.12.5.dev160101", "none", "2026.12.4"),
+        ):
+            with self.subTest(have=have, version=version):
+                self.setUp()
+                self.own_supervisor(have)
+                answer, written = self.run_main(
+                    *self.FORM, f"--version={version}", upstream=upstream
+                )
+                self.assertIn(f"have Supervisor {have} and would ignore", answer)
+                self.assertEqual(written, {})
+
+    def test_withdraw_our_own_supervisor(self):
+        for version, want in (("2027.01.0.2", "2027.01.0.2"), ("none", "2027.01.0")):
+            with self.subTest(version):
+                self.setUp()
+                self.own_supervisor()
+                _, written = self.run_main(*self.FORM, f"--version={version}", "--withdraw")
+                self.assertEqual(written["stable.json"]["supervisor"], want)
+                self.assertEqual(
+                    written[generate.CONFIG]["withdrawn"]["supervisor"], ["2027.01.0.1"]
+                )
+                self.accept(written)
+
+    def test_our_own_supervisor_instead_of_a_bad_official_one(self):
+        for name in self.files:
+            self.files[name] = generate.build(
+                name, self.config, {**UPSTREAM, "supervisor": "2027.01.1"}
+            )
+        self.world = World(self.config, self.files)
+        _, written = self.run_main(*self.FORM, "--version=2027.01.0.1", "--withdraw")
+        self.assertEqual(written["beta.json"]["images"]["supervisor"], generate.SUPERVISOR_IMAGE)
+        self.accept(written)
+
+    def test_release_of_core_leaves_our_own_supervisor_alone(self):
+        self.own_supervisor()
+        _, written = self.run_main("--channel=stable", "--part=core", "--version=2026.12.4")
+        self.assertEqual(written["stable.json"]["supervisor"], "2027.01.0.1")
+        self.accept(written)
+
+    def test_official_number_is_not_the_way_back(self):
+        self.own_supervisor()
+        with self.assertRaisesRegex(ValueError, "Say none"):
+            self.release("stable", "supervisor", "2027.01.1")
 
     def test_differences_are_readable(self):
         self.assertEqual(
@@ -292,8 +422,23 @@ class TestFiles(Channels):
         self.config["machines"]["green"] = "arm"
         self.config["boards"]["yellow"] = "yellow"
         self.config["channels"]["dev"]["hold"] = {"core": "1"}
+        self.config["channels"]["beta"]["supervisor"] = "2027.01.0"
         problems = validate.check_config(self.config)
-        self.assertEqual(len(problems), 3, problems)
+        self.assertEqual(len(problems), 4, problems)
+
+    def test_supervisor_is_the_one_we_ask_for(self):
+        ours, official = generate.SUPERVISOR_IMAGE, UPSTREAM["images"]["supervisor"]
+        for own, image, version, text in (
+            (None, ours, "2027.01.0", "asks for the official one"),
+            ("2027.01.0.1", official, "2027.01.0.1", "'supervisor' isn't what"),
+            ("2027.01.0.1", ours, "2027.01.0", "'supervisor' isn't what"),
+        ):
+            with self.subTest(own=own, image=image, version=version):
+                self.setUp()
+                self.config["channels"]["stable"]["supervisor"] = own
+                self.files["stable"]["images"]["supervisor"] = image
+                self.files["stable"]["supervisor"] = version
+                self.assertProblem(text)
 
     def test_withdrawn_version_is_refused(self):
         self.config["withdrawn"] = {"core": ["2027.1.0b1"], "dns": ["2026.10.0"]}
@@ -322,6 +467,14 @@ class TestPublished(Channels):
             "2026.12.3.1 is listed under withdrawn (green)",
             "audio would go back from 2026.11.0 to 2026.10.0",
         )
+
+    def test_another_supervisor_image_needs_a_new_number(self):
+        published = self.world.published["stable"]
+        published["images"]["supervisor"] = generate.SUPERVISOR_IMAGE
+        self.assertProblem("supervisor 2026.12.5.dev1601 has another image")
+        self.config["withdrawn"]["supervisor"] = ["2026.12.4"]
+        published["supervisor"] = "2026.12.4"
+        self.assertEqual(self.check(), [])
 
     def test_going_back_is_allowed_when_withdrawn(self):
         self.world.published["stable"]["homeassistant"]["green"] = "2026.12.3.1"
@@ -399,7 +552,21 @@ class TestRegistry(Channels):
             with self.assertRaisesRegex(validate.Problem, "cosign isn't installed"):
                 validate.verify_signature("ghcr.io/powerlabs-be/x", "sha256:1")
 
+    def test_wrong_label_on_our_own_supervisor(self):
+        self.config["channels"]["stable"]["supervisor"] = "2026.12.5.1"
+        self.build()
+        name = "ghcr.io/powerlabs-be/aarch64-power-pilot-supervisor"
+        self.world.images[name, "2026.12.5.1"]["io.hass.arch"] = "amd64"
+        self.assertProblem(f"{name}:2026.12.5.1 has label io.hass.arch=amd64")
+
+    def test_supervisor_has_its_own_signer(self):
+        signer = validate.signer("ghcr.io/powerlabs-be/amd64-power-pilot-supervisor")
+        base = "https://github.com/PowerLabs-be/power-pilot-{}/.github/workflows/build.yml@refs/"
+        self.assertRegex(base.format("supervisor") + "heads/power-pilot", signer)
+        self.assertNotRegex(base.format("core") + "heads/power-pilot", signer)
+
     def test_signer(self):
+        signer = validate.signer("ghcr.io/powerlabs-be/green-power-pilot-core")
         base = "https://github.com/PowerLabs-be/power-pilot-core/.github/workflows/"
         for identity, good in (
             (f"{base}build.yml@refs/heads/power-pilot", True),
@@ -412,7 +579,7 @@ class TestRegistry(Channels):
             (f"https://evil.example/{base}build.yml@refs/tags/1", False),
         ):
             with self.subTest(identity):
-                self.assertEqual(bool(validate.re.search(validate.SIGNER, identity)), good)
+                self.assertEqual(bool(validate.re.search(signer, identity)), good)
 
     def test_too_few_images(self):
         with patch.object(validate, "list_images", return_value=[]):

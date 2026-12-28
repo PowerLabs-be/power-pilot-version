@@ -4,18 +4,21 @@
       "follow": "stable",
       "core": "2026.12.3",
       "os": null,
+      "supervisor": null,
       "hold": {}
     },
     "beta": {
       "follow": "beta",
       "core": "2026.12.3",
       "os": null,
+      "supervisor": null,
       "hold": {}
     },
     "dev": {
       "follow": "beta",
       "core": "2026.12.3",
       "os": null,
+      "supervisor": null,
       "hold": {}
     }
   },
