@@ -1,3 +1,144 @@
-# Version
+# Power Pilot versions
 
-Home Assistant versions data
+Every Power Pilot device downloads one file from this repository once a day and
+does what it says. **What is on the `master` branch is what our customers get.**
+
+| File | What it is |
+|---|---|
+| `stable.json` | What normal devices read |
+| `beta.json`, `dev.json` | For devices that are set to the beta or dev channel |
+| `power-pilot.json` | Our own choices. The only file that people edit |
+
+The three channel files are made by `scripts/generate.py`. Core and the operating
+system (OS) are ours. The Supervisor and the plugins are the official ones of Home
+Assistant, and their version numbers are copied from there.
+
+After a file changes:
+
+- The **Supervisor and the plugins** install themselves, usually within a day.
+- **Core and the OS** are offered as an update. Core can also install small updates
+  by itself on the stable channel, if the user has turned that on.
+
+## Release a version
+
+1. Release Core in `power-pilot-core`, or the OS in `power-pilot-operating-system`.
+2. Here, open **Actions > Release or update > Run workflow**. Choose `beta`, choose
+   `core` or `os`, and type the version, for example `2026.12.4`.
+3. A pull request appears after a few minutes. If it shows a button **Approve
+   workflows to run**, click it. Merge when the checks are green.
+4. Use it for a day on your own device that is set to beta. Then do the same for
+   `stable`.
+
+No pull request? Open the failed run. It says what is wrong, usually that an image
+isn't published yet.
+
+The very first time, go in this order, because the OS build reads `stable.json`:
+publish Core and the first-boot page, merge the first version of these files, build and
+publish the OS, then release the OS here.
+
+## Stop a bad release
+
+Do this right away. Each device looks once a day, so every hour counts.
+
+1. Open **Actions > Release or update > Run workflow**. Choose the channel and the
+   part that is broken.
+2. Type the **last good version** and tick the box that says the current one is bad.
+3. Approve the checks and merge. The bad version is now gone from every channel that
+   had it, and it can't be released again.
+
+About five minutes later devices read the new file. A device that looked earlier today
+still knows the bad version until it looks again, so it can take a day before nobody is
+offered it any more.
+
+If the first OS release is bad there is no older one: type `none`.
+
+**Devices that already have the bad version keep it.** Nothing moves them back. Help
+them with a new version that has a higher number: fix the problem, publish for example
+`2026.12.4.1`, and release that.
+
+Don't use GitHub's **Revert** button. The check refuses it, because versions may only
+go down when the bad one is written down as withdrawn.
+
+This also works for a bad Supervisor or plugin from Home Assistant. As soon as they
+publish a newer one, the daily update proposes it again.
+
+## The daily update
+
+Every morning a job looks at what Home Assistant published. When there is a new
+Supervisor or plugin, it opens a pull request. Read the change, wait a day or two if
+you like, and merge. If you close it without deleting its branch, it stays away until
+something else changes.
+
+The job also checks that everything we offer today still exists. **If it fails, GitHub
+sends an email. Read it:** it can mean that new devices can't start.
+
+It doesn't release a new Core. The pull request does say which Core Home Assistant has.
+
+GitHub switches off daily jobs when nothing happens in a repository for 60 days. It
+warns by email. Switch the job on again under **Actions > Release or update**.
+
+## Why this repository needs protection
+
+A device believes these files without asking questions. It doesn't check who wrote
+them. The Supervisor named here has full control over the device and installs itself.
+So **whoever can change `master` controls every device of every customer within a
+day.** That could be a stolen password, but also a typing mistake.
+
+Set this up once, before the first device ships:
+
+1. **Settings > Rules > Rulesets > New ruleset > Import a ruleset**, choose
+   `.github/ruleset.json`. From then on `master` only changes through a pull request
+   with green checks, for you too.
+2. **Settings > Actions > General > Workflow permissions**: choose *Read repository
+   contents and packages permissions* and tick *Allow GitHub Actions to create and approve pull requests*.
+   Without that tick the job can't open its pull requests.
+3. Use two-factor login for everybody with access, and keep the recovery codes offline.
+4. Don't create access tokens that can write here. The jobs don't need one.
+
+**Never rename or delete** this repository, the `master` branch or the `PowerLabs-be`
+organisation. The address is built into every device, and whoever takes over the name
+takes over the devices.
+
+## What the checks do
+
+- The files contain everything the Supervisor needs, and nothing we don't know.
+- Images come from `ghcr.io/powerlabs-be/` or `ghcr.io/home-assistant/`, nowhere else.
+- Every image exists, is public, is built for the right processor, and carries the same
+  version on its label as in our file.
+- Our own images are signed by the workflow of `power-pilot-core`.
+- OS updates can be downloaded.
+- No version is lower than what devices read now, and no device type disappears.
+- The Supervisor is at least `2026.12.5.dev1601`. Older ones ignore our files: they go
+  back to Home Assistant's channel and replace our Core.
+- The official Supervisor itself reads the files, for every type of device.
+
+If that last check fails after a Supervisor update, Home Assistant probably changed
+something that `tests/in_supervisor.py` uses. Fix the test before you merge.
+
+## Settings in `power-pilot.json`
+
+| Setting | Meaning |
+|---|---|
+| `channels` | Per channel: which Home Assistant channel to follow, and our Core and OS version |
+| `hold` | Version to use while Home Assistant offers one that we withdrew. The form fills this in |
+| `supervisor_at_least` | Used until Home Assistant's own version is newer |
+| `withdrawn` | Bad versions. The form fills this in |
+| `machines`, `boards` | Which hardware we support, for Core and for the OS |
+| `dropped` | Hardware we stopped supporting. Add the name here when you remove it above. Those devices get no more updates |
+| `os_upgrade_stops` | OS versions that can't be skipped, for example `{"19": "19.4"}`: first 19.4, then 20 |
+| `images_at_least` | The check fails if it saw fewer images than this. Lower it when you remove machines |
+
+After editing this file, run the generator and commit everything together. It needs
+Python 3.9 or newer; the last line also needs Docker and `jq`.
+
+```sh
+pip install -r requirements.txt
+python3 scripts/generate.py
+python3 -m unittest discover -s tests
+tests/with_supervisor.sh
+```
+
+---
+
+Power Pilot is based on the open source project Home Assistant. It is not affiliated
+with or endorsed by the Open Home Foundation or Nabu Casa.
