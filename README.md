@@ -166,12 +166,13 @@ them. The Supervisor named here has full control over the device and installs it
 So **whoever can change `master` controls every device of every customer within a
 day.** That could be a stolen password, but also a typing mistake.
 
-Set this up once, before the first device ships:
+Keep these settings as they are:
 
-1. **Settings > Rules > Rulesets > New ruleset > Import a ruleset**, choose
-   `.github/ruleset.json`. From then on `master` only changes through a pull request
-   with green checks, for you too. The checks must have run on the newest `master`, so an
-   old pull request can't bring back a version that was withdrawn since.
+1. The ruleset *Versions for all devices* protects `master` since 29 December 2026.
+   `master` only changes through a pull request with green checks, for you too. The
+   checks must have run on the newest `master`, so an old pull request can't bring back a
+   version that was withdrawn since. Did the ruleset disappear? Import
+   `.github/ruleset.json` again under **Settings > Rules > Rulesets**.
 2. **Settings > Actions > General > Workflow permissions**: choose *Read repository
    contents and packages permissions*. The box *Allow GitHub Actions to create and
    approve pull requests* can stay off. Then a run of **Release or update** ends in red
