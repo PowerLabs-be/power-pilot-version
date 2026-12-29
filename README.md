@@ -31,8 +31,8 @@ After a file changes:
 4. Use it for a day on your own device that is set to beta. Then do the same for
    `stable`.
 
-No pull request? Open the failed run. It says what is wrong, usually that an image
-isn't published yet.
+No pull request? Open the failed run. It says what is wrong: usually an image isn't
+published yet, or you have to open the pull request yourself with the link it gives.
 
 The very first time, go in this order, because the OS build reads `stable.json`:
 publish Core and the first-boot page, merge the first version of these files, build and
@@ -173,8 +173,10 @@ Set this up once, before the first device ships:
    with green checks, for you too. The checks must have run on the newest `master`, so an
    old pull request can't bring back a version that was withdrawn since.
 2. **Settings > Actions > General > Workflow permissions**: choose *Read repository
-   contents and packages permissions* and tick *Allow GitHub Actions to create and approve pull requests*.
-   Without that tick the job can't open its pull requests.
+   contents and packages permissions*. The box *Allow GitHub Actions to create and
+   approve pull requests* can stay off. Then a run of **Release or update** ends in red
+   with a link, and you open the pull request with that link. To let the job do it, tick
+   the box here and also in the settings of the organisation.
 3. Use two-factor login for everybody with access, and keep the recovery codes offline.
 4. Don't create access tokens that can write here. The jobs don't need one.
 

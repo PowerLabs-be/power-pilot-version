@@ -68,6 +68,10 @@ git push --quiet --force origin "HEAD:refs/heads/$branch"
 number=$(gh pr list --head "$branch" --state open --json number --jq '.[0].number // empty')
 if [[ -n "$number" ]]; then
   gh pr edit "$number" --title "$title" --body-file "$body"
-else
-  gh pr create --base master --head "$branch" --title "$title" --body-file "$body"
+elif ! gh pr create --base master --head "$branch" --title "$title" --body-file "$body"; then
+  # Settings can forbid this for workflows. Everything is ready, only the click is missing
+  link="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/master...$branch?expand=1"
+  echo "The change is ready. Open the pull request yourself: $link" >> "$GITHUB_STEP_SUMMARY"
+  echo "::error::The change is ready, but a workflow may not open a pull request here. Open it yourself: $link"
+  exit 1
 fi
