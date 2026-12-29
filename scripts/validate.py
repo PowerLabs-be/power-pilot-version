@@ -12,6 +12,7 @@ import os
 import re
 import subprocess
 import sys
+from threading import Lock
 import time
 import urllib.error
 import urllib.request
@@ -310,6 +311,10 @@ def signer(name):
     return SIGNER.format(repository="power-pilot-" + name.rpartition("-power-pilot-")[2])
 
 
+# Two at the same time can fail, because they write to the same cache
+ONE_COSIGN = Lock()
+
+
 def verify_signature(name, digest):
     """Check that our own workflow built exactly this image."""
     command = [
@@ -320,7 +325,10 @@ def verify_signature(name, digest):
         f"{name}@{digest}",
     ]
     try:
-        result = subprocess.run(command, capture_output=True, text=True, timeout=180, check=False)
+        with ONE_COSIGN:
+            result = subprocess.run(
+                command, capture_output=True, text=True, timeout=180, check=False
+            )
     except FileNotFoundError:
         raise Problem("can't be verified, cosign isn't installed") from None
     except subprocess.TimeoutExpired:

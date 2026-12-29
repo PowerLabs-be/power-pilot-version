@@ -3,13 +3,17 @@
 Run with: python3 -m unittest discover -s tests
 """
 
+from concurrent.futures import ThreadPoolExecutor
 import contextlib
 import copy
 import io
 import json
 from pathlib import Path
 import re
+import subprocess
 import sys
+from threading import Lock
+import time
 import unittest
 from unittest.mock import patch
 
@@ -137,6 +141,22 @@ class Channels(unittest.TestCase):
         self.assertEqual(len(problems), len(texts), problems)
         for text in texts:
             self.assertTrue(any(text in problem for problem in problems), problems)
+
+
+class TestSignature(unittest.TestCase):
+    """verify_signature() in validate.py"""
+
+    def test_one_cosign_at_a_time(self):
+        busy = Lock()
+
+        def run(command, **_):
+            self.assertTrue(busy.acquire(blocking=False), "two at the same time")
+            time.sleep(0.01)
+            busy.release()
+            return subprocess.CompletedProcess(command, 0, "", "")
+
+        with patch.object(subprocess, "run", run), ThreadPoolExecutor(8) as pool:
+            list(pool.map(validate.verify_signature, ["x-power-pilot-core"] * 8, "12345678"))
 
 
 class TestGenerate(Channels):
