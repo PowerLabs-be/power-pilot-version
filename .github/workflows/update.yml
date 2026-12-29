@@ -1,0 +1,72 @@
+name: Release or update
+on:
+  schedule:
+    - cron: "23 5 * * *"
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: Channel to release on
+        type: choice
+        options: [beta, stable, dev]
+        default: beta
+      part:
+        description: What to release or withdraw
+        type: choice
+        options: [core, os, supervisor, cli, dns, audio, multicast, observer]
+        default: core
+      version:
+        description: "Version to offer, for example 2026.12.4 (empty = only take over updates from Home Assistant, none = offer no OS, or the official Supervisor instead of our own)"
+        type: string
+      withdraw:
+        description: "The version that is offered now is bad: stop it on every channel and offer the version above instead"
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: update
+defaults:
+  run:
+    shell: bash
+jobs:
+  propose:
+    name: Propose
+    if: github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      issues: write
+      pull-requests: write
+    env:
+      CHANNEL: ${{ inputs.channel }}
+      PART: ${{ inputs.part }}
+      VERSION: ${{ inputs.version }}
+      WITHDRAW: ${{ inputs.withdraw }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+      - run: pip install --quiet --require-hashes -r requirements.txt
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - name: Write the files
+        run: |
+          args=()
+          [[ -z "$VERSION" ]] ||
+            args+=("--channel=$CHANNEL" "--part=$PART" "--version=$VERSION")
+          [[ "$WITHDRAW" != true ]] || args+=(--withdraw)
+          python3 scripts/generate.py "${args[@]}" | tee "$RUNNER_TEMP/changes.md"
+      # Also on days without changes: it tells us when a version we offer is gone.
+      - run: python3 scripts/validate.py
+      - run: tests/with_supervisor.sh
+      - name: Open the pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/propose.sh "$RUNNER_TEMP/changes.md"
+      - name: Tell when Home Assistant has a newer Supervisor than our own
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/tell_news.sh

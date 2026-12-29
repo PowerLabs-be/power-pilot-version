@@ -1,0 +1,4 @@
+# The version the Supervisor uses, so we compare versions the way devices do.
+awesomeversion==25.8.0 \
+    --hash=sha256:1c314683abfcc3e26c62af9e609b585bbcbf2ec19568df2f60ff1034fb1dae28 \
+    --hash=sha256:e6cd08c90292a11f30b8de401863dcde7bc66a671d8173f9066ebd15d9310453

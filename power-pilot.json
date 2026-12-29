@@ -1,0 +1,52 @@
+{
+  "channels": {
+    "stable": {
+      "follow": "stable",
+      "core": "2026.12.4",
+      "os": null,
+      "supervisor": null,
+      "hold": {}
+    },
+    "beta": {
+      "follow": "beta",
+      "core": "2026.12.4",
+      "os": null,
+      "supervisor": null,
+      "hold": {}
+    },
+    "dev": {
+      "follow": "beta",
+      "core": "2026.12.4",
+      "os": null,
+      "supervisor": null,
+      "hold": {}
+    }
+  },
+  "supervisor_at_least": "2026.12.5.dev1601",
+  "withdrawn": {
+    "core": [],
+    "os": [],
+    "supervisor": []
+  },
+  "dropped": [],
+  "os_upgrade_stops": {},
+  "machines": {
+    "generic-x86-64": "amd64",
+    "qemux86-64": "amd64",
+    "qemuarm-64": "aarch64",
+    "raspberrypi4-64": "aarch64",
+    "raspberrypi5-64": "aarch64",
+    "green": "aarch64",
+    "yellow": "aarch64"
+  },
+  "boards": {
+    "ova": "qemux86-64",
+    "generic-x86-64": "generic-x86-64",
+    "generic-aarch64": "qemuarm-64",
+    "rpi4-64": "raspberrypi4-64",
+    "rpi5-64": "raspberrypi5-64",
+    "green": "green",
+    "yellow": "yellow"
+  },
+  "images_at_least": 26
+}
