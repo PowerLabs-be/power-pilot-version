@@ -125,16 +125,17 @@ restarts**. Tell your customers right away: **don't restart or unplug it yet.**
    three dots next to the bad number, and **Delete version**. Do the same for
    `aarch64-power-pilot-supervisor`. This is the only time that you delete a published
    image. (After 5,000 downloads of a version, only the support of GitHub can delete it.)
-4. Now ask your customers to **unplug the device and plug it in again**. It finds out that
-   the bad version is gone, and takes the good one from `stable.json`. After a few minutes
-   everything works again, with all data. Nothing happens without this step: a device
-   stops trying after five times, until it restarts.
+4. Now every device repairs itself, without anybody touching it: it tries again every six
+   hours, finds out that the bad version is gone, and takes the good one from `stable.json`.
+   All data stays. Is somebody in a hurry? From now on they can **unplug the device and plug
+   it in again**. Then it takes a few minutes.
 
 A device that was on the beta channel is on stable afterwards.
 
-**It still doesn't work after step 4?** Then this Supervisor goes wrong a little later, when
-the device already thinks that it is good and doesn't download it again. Somebody has to
-connect a keyboard and a screen to the device. Press Ctrl+C for a prompt, and type:
+**It still doesn't work after a day, or after unplugging it?** Then this Supervisor goes
+wrong a little later, when the device already thinks that it is good and doesn't download it
+again. Somebody has to connect a keyboard and a screen to the device. Press Ctrl+C for a
+prompt, and type:
 
 ```sh
 docker rm -f hassio_supervisor
