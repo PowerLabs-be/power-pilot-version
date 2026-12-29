@@ -132,6 +132,20 @@ def release(config, files, channel, part, version, withdraw=False):
     for name in changed:
         ours = config["channels"][name]
         (ours if ours_changes else ours["hold"])[part] = version
+    if withdraw and not ours_changes:
+        # Home Assistant can bring the bad version to the other channels later
+        for name in set(config["channels"]) - set(changed):
+            ours = config["channels"][name]
+            own = part == "supervisor" and ours["supervisor"]
+            ours["hold"][part] = version if own else current(name)
+    if withdraw and part == "os" and old in config["os_upgrade_stops"].values():
+        # Every channel file has the stops
+        changed = list(config["channels"])
+        for major, stop in list(config["os_upgrade_stops"].items()):
+            if stop == old and version and version.partition(".")[0] == major:
+                config["os_upgrade_stops"][major] = version
+            elif stop == old:
+                del config["os_upgrade_stops"][major]
     return changed
 
 

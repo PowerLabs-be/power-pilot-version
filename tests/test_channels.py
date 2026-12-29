@@ -203,6 +203,40 @@ class TestGenerate(Channels):
                     self.assertEqual(written["stable.json"][part], want)
                     self.accept(written)
 
+    def test_withdrawn_on_beta_never_reaches_stable(self):
+        """Home Assistant brings a version to stable after we withdrew it on beta."""
+        self.files["beta"]["dns"] = self.files["dev"]["dns"] = "2027.01.0"
+        self.world = World(self.config, self.files)
+        form = ("--part=dns", "--channel=beta", "--version=2026.10.0", "--withdraw")
+        _, written = self.run_main(*form)
+        self.assertNotIn("stable.json", written)
+        self.accept(written)
+        for upstream, want in (("2027.01.0", "2026.10.0"), ("2027.01.1", "2027.01.1")):
+            self.world.published = copy.deepcopy(self.files)
+            _, written = self.run_main(upstream={"dns": upstream})
+            self.assertEqual(written["stable.json"]["dns"], want)
+            self.accept(written)
+
+    def test_withdrawn_supervisor_with_our_own_on_another_channel(self):
+        """What we hold back must exist as an official version."""
+        self.files["beta"]["supervisor"] = self.files["dev"]["supervisor"] = "2027.01.0"
+        self.own_supervisor(own="2026.12.5.1", official="2026.12.5")
+        self.release("beta", "supervisor", "2026.12.6", withdraw=True)
+        holds = [ours["hold"]["supervisor"] for ours in self.config["channels"].values()]
+        self.assertEqual(holds, ["2026.12.6"] * 3)
+
+    def test_withdraw_an_os_that_can_not_be_skipped(self):
+        for good, stops in (("19.3", {"18": "18.3", "19": "19.3"}), ("18.9", {"18": "18.3"})):
+            with self.subTest(good):
+                self.config = copy.deepcopy(CONFIG)
+                self.config["os_upgrade_stops"] = {"18": "18.3", "19": "19.4"}
+                self.config["channels"]["beta"]["os"] = "19.4"
+                self.build()
+                form = ("--part=os", "--channel=beta", f"--version={good}", "--withdraw")
+                _, written = self.run_main(*form)
+                self.assertEqual(written[generate.CONFIG]["os_upgrade_stops"], stops)
+                self.accept(written)
+
     def test_os_is_offered_to_every_board(self):
         self.config["channels"]["beta"]["os"] = "19.0"
         built = generate.build("beta", self.config, UPSTREAM)
