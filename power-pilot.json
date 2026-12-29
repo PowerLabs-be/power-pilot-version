@@ -9,7 +9,7 @@
     },
     "beta": {
       "follow": "beta",
-      "core": "2026.12.4.1",
+      "core": "2026.12.4.2",
       "os": null,
       "supervisor": null,
       "hold": {}
