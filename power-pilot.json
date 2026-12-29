@@ -2,7 +2,7 @@
   "channels": {
     "stable": {
       "follow": "stable",
-      "core": "2026.12.4",
+      "core": "2026.12.4.2",
       "os": "19.0.rc1",
       "supervisor": null,
       "hold": {}

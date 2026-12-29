@@ -2,14 +2,14 @@
   "channel": "stable",
   "supervisor": "2026.12.5.dev1601",
   "homeassistant": {
-    "default": "2026.12.4",
-    "generic-x86-64": "2026.12.4",
-    "qemux86-64": "2026.12.4",
-    "qemuarm-64": "2026.12.4",
-    "raspberrypi4-64": "2026.12.4",
-    "raspberrypi5-64": "2026.12.4",
-    "green": "2026.12.4",
-    "yellow": "2026.12.4"
+    "default": "2026.12.4.2",
+    "generic-x86-64": "2026.12.4.2",
+    "qemux86-64": "2026.12.4.2",
+    "qemuarm-64": "2026.12.4.2",
+    "raspberrypi4-64": "2026.12.4.2",
+    "raspberrypi5-64": "2026.12.4.2",
+    "green": "2026.12.4.2",
+    "yellow": "2026.12.4.2"
   },
   "hassos": {
     "ova": "19.0.rc1",
