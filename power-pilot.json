@@ -22,7 +22,7 @@
       "hold": {}
     }
   },
-  "supervisor_at_least": "2026.12.5.dev1601",
+  "supervisor_at_least": "2026.12.5",
   "withdrawn": {
     "core": [],
     "os": [],
