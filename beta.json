@@ -11,7 +11,15 @@
     "green": "2026.12.4.2",
     "yellow": "2026.12.4.2"
   },
-  "hassos": {},
+  "hassos": {
+    "ova": "19.0",
+    "generic-x86-64": "19.0",
+    "generic-aarch64": "19.0",
+    "rpi4-64": "19.0",
+    "rpi5-64": "19.0",
+    "green": "19.0",
+    "yellow": "19.0"
+  },
   "hassos-upgrade": {},
   "ota": "https://github.com/PowerLabs-be/power-pilot-operating-system/releases/download/{version}/{os_name}_{board}-{version}.raucb",
   "cli": "2026.12.0",
