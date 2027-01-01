@@ -25,14 +25,16 @@ After a file changes:
 1. Release Core in `power-pilot-core`, or the OS in `power-pilot-operating-system`.
 2. Here, open **Actions > Release or update > Run workflow**. Choose `beta`, choose
    `core` or `os`, and type the version, for example `2026.12.4`.
-3. A pull request appears after a few minutes. If it shows a button **Approve
-   workflows to run**, click it. Merge when the checks are green. Does GitHub say that
-   the branch is out of date? Click **Update branch** and wait for the checks again.
+3. Open the run after a few minutes. **It ends in red with a link, and that is normal:**
+   a workflow may not open a pull request here. Open the link and create the pull request
+   yourself. (When [the box for that](#why-this-repository-needs-protection) is ticked, it
+   appears by itself. If it then shows a button **Approve workflows to run**, click it.)
+   Merge when the checks are green. Does GitHub say that the branch is out of date? Click
+   **Update branch** and wait for the checks again.
 4. Use it for a day on your own device that is set to beta. Then do the same for
    `stable`.
 
-No pull request? Open the failed run. It says what is wrong: usually an image isn't
-published yet, or you have to open the pull request yourself with the link it gives.
+No link in the red run? Then it says what is wrong: usually an image isn't published yet.
 
 The very first time, go in this order, because the OS build reads `stable.json`:
 publish Core and the first-boot page, merge the first version of these files, build and
@@ -147,9 +149,11 @@ reboot
 ## The daily update
 
 Every morning a job looks at what Home Assistant published. When there is a new
-Supervisor or plugin, it opens a pull request. Read the change, wait a day or two if
-you like, and merge. If you close it without deleting its branch, it stays away until
-something else changes.
+Supervisor or plugin, it prepares a pull request, and you open it with the link in the red
+run, as [above](#release-a-version). Read the change, wait a day or two if you like, and
+merge. The next day the run is green again, also when you did not open the pull request
+yet: it proposes the same change only once. So if you close the pull request without
+deleting its branch, it stays away until something else changes.
 
 The job also checks that everything we offer today still exists. **If it fails, GitHub
 sends an email. Read it:** it can mean that new devices can't start.
